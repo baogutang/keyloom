@@ -26,7 +26,7 @@ struct MacrosPage: View {
         return MacroCodec.usedBytes(all)
     }
 
-    private var overLimit: Bool { usedBytes >= Kick75.macroBytes }
+    private var overLimit: Bool { usedBytes >= model.macroCapacity }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -227,7 +227,7 @@ struct MacrosPage: View {
 
     private var usage: some View {
         let netUsed = max(0, usedBytes - Kick75.macroSlots)
-        let netLimit = max(1, Kick75.macroBytes - Kick75.macroSlots - 1)
+        let netLimit = max(1, model.macroCapacity - Kick75.macroSlots - 1)
         let part = min(1, Double(netUsed) / Double(netLimit))
         let percent = min(100, Int((part * 100).rounded()))
         let warn = overLimit || percent >= 90

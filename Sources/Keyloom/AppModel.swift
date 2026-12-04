@@ -67,6 +67,8 @@ final class AppModel {
         }
     }
     var batteryHint: String? { (link == .bluetooth && reading == nil ? bluetoothProblem : nil) ?? status.hint }
+    /// Size of the connected keyboard's macro space, as it reported it.
+    var macroCapacity: Int { snapshot?.macros.count ?? Kick75.macroBytesRange.lowerBound }
     var macros: [[MacroStep]] { snapshot.map { MacroCodec.decode($0.macros) } ?? Array(repeating: [], count: Kick75.macroSlots) }
 
     // MARK: Start and connection
@@ -207,8 +209,9 @@ final class AppModel {
     func saveMacros(_ new: [[MacroStep]]) {
         guard canEdit else { return say(offlineReason, error: true) }
         let bytes: [UInt8]
-        do { bytes = try MacroCodec.encode(new) } catch { return say(error.localizedDescription, error: true) }
-        guard let old = snapshot?.macros, old != bytes, backUpOnce() else { return }
+        guard let old = snapshot?.macros else { return }
+        do { bytes = try MacroCodec.encode(new, capacity: old.count) } catch { return say(error.localizedDescription, error: true) }
+        guard old != bytes, backUpOnce() else { return }
         snapshot?.macros = bytes
         enqueue { [self] in
             do {

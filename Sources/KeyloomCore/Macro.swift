@@ -69,7 +69,7 @@ public enum MacroCodec {
         return steps
     }
 
-    public static func encode(_ macros: [[MacroStep]], capacity: Int = Kick75.macroBytes) throws -> [UInt8] {
+    public static func encode(_ macros: [[MacroStep]], capacity: Int) throws -> [UInt8] {
         var out: [UInt8] = []
         for steps in macros.prefix(Kick75.macroSlots) {
             for step in steps { out += try encode(step) }
@@ -79,6 +79,29 @@ public enum MacroCodec {
         // The firmware checks that the very last byte is zero before playing anything.
         guard out.count < capacity else { throw MacroError.tooLong(needed: out.count + 1, limit: capacity) }
         return out + Array(repeating: 0, count: capacity - out.count)
+    }
+
+    /// The part of a buffer the firmware reads: everything up to the terminator of the last macro.
+    public static func used(_ bytes: [UInt8]) -> ArraySlice<UInt8> {
+        var zeros = 0
+        for (i, b) in bytes.enumerated() where b == 0 {
+            zeros += 1
+            if zeros == Kick75.macroSlots { return bytes[...i] }
+        }
+        return bytes[...]
+    }
+
+    /// Moves a macro buffer into a macro space of another size, keeping every macro byte for byte.
+    public static func fit(_ bytes: [UInt8], capacity: Int) throws -> [UInt8] {
+        if bytes.count == capacity { return bytes }
+        let kept = used(bytes)
+        // The firmware checks that the very last byte is zero before playing anything.
+        guard kept.count < capacity else { throw MacroError.tooLong(needed: kept.count + 1, limit: capacity) }
+        return Array(kept) + Array(repeating: 0, count: capacity - kept.count)
+    }
+
+    public static func sameMacros(_ a: [UInt8], _ b: [UInt8]) -> Bool {
+        used(a) == used(b)
     }
 
     public static func usedBytes(_ macros: [[MacroStep]]) -> Int {

@@ -58,7 +58,7 @@ import Testing
 @Suite struct MacroTests {
     @Test func roundTrip() throws {
         let macros: [[MacroStep]] = [[.text("Hi 1"), .down(0xE3), .tap(0x06), .up(0xE3), .delay(120), .text("x")], [], [.tap(0x28)]]
-        let bytes = try MacroCodec.encode(macros)
+        let bytes = try MacroCodec.encode(macros, capacity: 2411)
         #expect(bytes.count == 2411 && bytes.last == 0)
         let back = MacroCodec.decode(bytes)
         #expect(Array(back.prefix(3)) == macros)
@@ -70,8 +70,22 @@ import Testing
     }
 
     @Test func rejectsChineseAndOverflow() {
-        #expect(throws: MacroError.unsupportedCharacter("你")) { try MacroCodec.encode([[.text("你")]]) }
-        #expect(throws: MacroError.self) { try MacroCodec.encode([[.text(String(repeating: "a", count: 2400))]]) }
+        #expect(throws: MacroError.unsupportedCharacter("你")) { try MacroCodec.encode([[.text("你")]], capacity: 2411) }
+        #expect(throws: MacroError.self) { try MacroCodec.encode([[.text(String(repeating: "a", count: 2400))]], capacity: 2411) }
+    }
+
+    /// A backup from the factory firmware (2411 bytes) has to go into a 1.0.6 build (2384 bytes) unchanged.
+    @Test func fitsIntoAnotherMacroSpace() throws {
+        let macros: [[MacroStep]] = [[.text("hello"), .tap(0x28)], [], [.down(0xE3), .tap(0x06), .up(0xE3)]]
+        let big = try MacroCodec.encode(macros, capacity: 2411)
+        let small = try MacroCodec.fit(big, capacity: 2384)
+        #expect(small.count == 2384 && small.last == 0)
+        #expect(MacroCodec.decode(small) == MacroCodec.decode(big))
+        #expect(MacroCodec.sameMacros(big, small))
+        #expect(try MacroCodec.fit(small, capacity: 2411) == big)
+        #expect(!MacroCodec.sameMacros(big, try MacroCodec.encode([[.text("hello")]], capacity: 2411)))
+        let full = try MacroCodec.encode([[.text(String(repeating: "a", count: 2390))]], capacity: 2411)
+        #expect(throws: MacroError.self) { try MacroCodec.fit(full, capacity: 2384) }
     }
 
     @Test(arguments: [[1], [1, 1], [1, 4], [1, 4, 49], [1, 9, 65], [200, 255]] as [[UInt8]])

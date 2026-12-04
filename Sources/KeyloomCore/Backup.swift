@@ -52,7 +52,7 @@ public struct BackupFile: Equatable, Sendable {
             throw BackupError.wrongDevice
         }
         guard let keymap = bytes(wire.keymap), keymap.count == Kick75.keymapBytes,
-              let macros = bytes(wire.macros), macros.count == Kick75.macroBytes,
+              let macros = bytes(wire.macros), Kick75.macroBytesRange.contains(macros.count),
               [wire.lighting.brightness, wire.lighting.effect, wire.lighting.speed, wire.lighting.hue, wire.lighting.saturation]
                 .allSatisfy({ (0...255).contains($0) })
         else { throw BackupError.damaged }

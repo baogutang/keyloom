@@ -20,8 +20,11 @@ enum DeviceCheck {
             if let i = CommandLine.arguments.firstIndex(of: "--restore-first"), i + 1 < CommandLine.arguments.count {
                 let file = try BackupStore.load(URL(filePath: CommandLine.arguments[i + 1]))
                 let after = try await channel.restore(file.snapshot)
-                print("restored from file:", after == file.snapshot ? "ok" : "DIFFERENT")
-                return after == file.snapshot ? 0 : 1
+                // The macro space can differ in size between firmware versions, so compare the macros themselves.
+                let same = after.keymap == file.snapshot.keymap && after.lighting == file.snapshot.lighting
+                    && MacroCodec.sameMacros(after.macros, file.snapshot.macros)
+                print("restored from file:", same ? "ok" : "DIFFERENT")
+                return same ? 0 : 1
             }
             let spare = KeyPosition(3, 1)
             let old = before.code(layer: 7, spare)
@@ -39,7 +42,7 @@ enum DeviceCheck {
 
             var macros = MacroCodec.decode(before.macros)
             macros[15] = [.text("Keyloom"), .down(0xE3), .tap(0x06), .up(0xE3), .delay(50)]
-            try await channel.setMacros(try MacroCodec.encode(macros))
+            try await channel.setMacros(try MacroCodec.encode(macros, capacity: before.macros.count))
             let written = try await channel.snapshot()
             print("macro write:", MacroCodec.decode(written.macros)[15] == macros[15] ? "ok" : "MISMATCH")
             try await channel.setMacros(before.macros)

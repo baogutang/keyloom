@@ -7,6 +7,8 @@ import KeyloomCore
 public final class SettingsChannel: @unchecked Sendable {
     private let queue = DispatchQueue(label: "cn.niko.Keyloom.hid.work")
     private var channel: HIDChannel?
+    /// Size of the macro space the connected firmware reports; set on every new connection.
+    private var macroBytes = 0
 
     public init() {}
 
@@ -30,8 +32,10 @@ public final class SettingsChannel: @unchecked Sendable {
         let fresh = try HIDChannel(service: service)
         guard try fresh.send(.layerCount)[1] == UInt8(Kick75.layers) else { throw DeviceError.unexpectedDevice }
         let size = try fresh.send(.macroSize)
-        guard Int(size[1]) << 8 | Int(size[2]) == Kick75.macroBytes else { throw DeviceError.unexpectedDevice }
+        let bytes = Int(size[1]) << 8 | Int(size[2])
+        guard Kick75.macroBytesRange.contains(bytes) else { throw DeviceError.unexpectedDevice }
         channel = fresh
+        macroBytes = bytes
         return fresh
     }
 
@@ -52,16 +56,16 @@ public final class SettingsChannel: @unchecked Sendable {
     // MARK: Reading
 
     public func snapshot() async throws -> KeyboardSnapshot {
-        try await run { try Self.snapshot($0) }
+        try await run { [self] in try Self.snapshot($0, macroBytes: macroBytes) }
     }
 
     public func lighting() async throws -> Lighting {
         try await run { try Self.readLighting($0) }
     }
 
-    private static func snapshot(_ c: HIDChannel) throws -> KeyboardSnapshot {
+    private static func snapshot(_ c: HIDChannel, macroBytes: Int) throws -> KeyboardSnapshot {
         let keymap = try readAll(c, total: Kick75.keymapBytes) { .readKeymap(offset: $0, count: $1) }
-        let macros = try readAll(c, total: Kick75.macroBytes) { .readMacros(offset: $0, count: $1) }
+        let macros = try readAll(c, total: macroBytes) { .readMacros(offset: $0, count: $1) }
         return KeyboardSnapshot(keymap: KeyboardSnapshot.keymap(fromBytes: keymap), macros: macros, lighting: try readLighting(c))
     }
 
@@ -98,24 +102,26 @@ public final class SettingsChannel: @unchecked Sendable {
     }
 
     public func setMacros(_ bytes: [UInt8]) async throws {
-        try await run { try Self.writeMacros($0, bytes) }
+        try await run { [self] in _ = try Self.writeMacros($0, bytes, macroBytes: macroBytes) }
     }
 
-    private static func writeMacros(_ c: HIDChannel, _ bytes: [UInt8]) throws {
-        precondition(bytes.count == Kick75.macroBytes)
-        let old = try readAll(c, total: Kick75.macroBytes) { .readMacros(offset: $0, count: $1) }
-        guard old != bytes else { return }
+    /// Writes macros sized for any macro space; returns the bytes now in the keyboard.
+    private static func writeMacros(_ c: HIDChannel, _ given: [UInt8], macroBytes: Int) throws -> [UInt8] {
+        let bytes = try MacroCodec.fit(given, capacity: macroBytes)
+        let old = try readAll(c, total: macroBytes) { .readMacros(offset: $0, count: $1) }
+        guard old != bytes else { return bytes }
         // A non-zero last byte makes the firmware ignore the buffer until the write is complete.
-        _ = try c.send(.writeMacros(offset: Kick75.macroBytes - 1, [0xFF]))
-        for start in stride(from: 0, to: Kick75.macroBytes, by: VIARequest.payloadLimit) {
-            let end = min(start + VIARequest.payloadLimit, Kick75.macroBytes)
+        _ = try c.send(.writeMacros(offset: macroBytes - 1, [0xFF]))
+        for start in stride(from: 0, to: macroBytes, by: VIARequest.payloadLimit) {
+            let end = min(start + VIARequest.payloadLimit, macroBytes)
             let chunk = Array(bytes[start..<end])
-            if end == Kick75.macroBytes || chunk != Array(old[start..<end]) {
+            if end == macroBytes || chunk != Array(old[start..<end]) {
                 _ = try c.send(.writeMacros(offset: start, chunk))
             }
         }
-        let back = try readAll(c, total: Kick75.macroBytes) { .readMacros(offset: $0, count: $1) }
+        let back = try readAll(c, total: macroBytes) { .readMacros(offset: $0, count: $1) }
         guard back == bytes else { throw DeviceError.verifyFailed }
+        return bytes
     }
 
     /// Shows the new lighting right away. Nothing is stored until `saveLighting`.
@@ -139,8 +145,8 @@ public final class SettingsChannel: @unchecked Sendable {
     /// Writes only what differs, then reads everything back.
     public func restore(_ target: KeyboardSnapshot) async throws -> KeyboardSnapshot {
         guard !target.keymap.contains(where: Keycodes.forbidden.contains) else { throw DeviceError.forbiddenKey }
-        return try await run { c in
-            let now = try Self.snapshot(c)
+        return try await run { [self] c in
+            let now = try Self.snapshot(c, macroBytes: macroBytes)
             for layer in 0..<Kick75.layers {
                 for row in 0..<Kick75.rows {
                     for col in 0..<Kick75.cols {
@@ -150,11 +156,11 @@ public final class SettingsChannel: @unchecked Sendable {
                     }
                 }
             }
-            try Self.writeMacros(c, target.macros)
+            let macros = try Self.writeMacros(c, target.macros, macroBytes: macroBytes)
             try Self.writeLighting(c, target.lighting, now.lighting)
             _ = try c.send(.saveLighting)
-            let after = try Self.snapshot(c)
-            guard after.keymap == target.keymap, after.macros == target.macros else { throw DeviceError.verifyFailed }
+            let after = try Self.snapshot(c, macroBytes: macroBytes)
+            guard after.keymap == target.keymap, after.macros == macros else { throw DeviceError.verifyFailed }
             return after
         }
     }

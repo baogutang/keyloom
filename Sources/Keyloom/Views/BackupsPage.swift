@@ -66,7 +66,7 @@ struct BackupsPage: View {
         let keys = zip(now.keymap, old.keymap).count { $0 != $1 }
         var parts: [String] = []
         if keys > 0 { parts.append("\(keys) 个键") }
-        if now.macros != old.macros { parts.append("宏") }
+        if !MacroCodec.sameMacros(now.macros, old.macros) { parts.append("宏") }
         if now.lighting != old.lighting { parts.append("灯光") }
         return parts.isEmpty ? "和现在完全一样" : "和现在不同：" + parts.joined(separator: "、")
     }

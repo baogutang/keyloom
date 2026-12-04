@@ -19,7 +19,9 @@ public enum Kick75 {
     public static let rows = 6
     public static let cols = 17
     public static let macroSlots = 16
-    public static let macroBytes = 2411
+    /// Size of the shared macro space a firmware may report: the factory 1.0.5 reports 2411 bytes,
+    /// a build of the published 1.0.6 source 2384. Each connection reads the real size.
+    public static let macroBytesRange = 256...4096
     public static let keymapBytes = layers * rows * cols * 2
 }
 
@@ -53,7 +55,7 @@ public struct KeyboardSnapshot: Equatable, Sendable {
 
     public init(keymap: [UInt16], macros: [UInt8], lighting: Lighting) {
         precondition(keymap.count == Kick75.layers * Kick75.rows * Kick75.cols)
-        precondition(macros.count == Kick75.macroBytes)
+        precondition(Kick75.macroBytesRange.contains(macros.count))
         self.keymap = keymap
         self.macros = macros
         self.lighting = lighting
