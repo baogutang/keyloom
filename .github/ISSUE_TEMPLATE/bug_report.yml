@@ -1,0 +1,31 @@
+name: Bug report
+description: Something in Keyloom or its firmware does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw instead. Screenshots help.
+    validations:
+      required: true
+  - type: dropdown
+    id: link
+    attributes:
+      label: Connection
+      options: [Cable, 2.4G receiver, Bluetooth, More than one]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: macOS version and keyboard firmware
+      placeholder: macOS 26.2, Keyloom firmware from commit abc1234 (or NuPhy 1.0.6)
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: Output of Keyloom --check
+      description: Run `~/Applications/Keyloom.app/Contents/MacOS/Keyloom --check` with the keyboard awake and paste the output. It only reads.
+      render: text

@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en" data-lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keyloom: a Mac app for the NuPhy Kick75 over cable, 2.4G and Bluetooth</title>
+<meta name="description" content="Keyloom is a free, open-source macOS menu bar app and QMK firmware add-on for the NuPhy Kick75. Remap keys, set the lighting, record macros and see the battery over the cable, the 2.4G receiver or Bluetooth. 给 NuPhy Kick75 用的 Mac 改键、灯光、宏和电量显示工具。">
+<link rel="canonical" href="https://baogutang.github.io/keyloom/">
+<link rel="icon" href="assets/icon.png">
+<link rel="apple-touch-icon" href="assets/icon.png">
+<meta name="theme-color" content="#e8e8e5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1d1e" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Keyloom: the NuPhy Kick75 on your Mac, over every connection">
+<meta property="og:description" content="Keys, lighting, macros and a battery light in the menu bar, over the cable, 2.4G and Bluetooth. Free and open source.">
+<meta property="og:url" content="https://baogutang.github.io/keyloom/">
+<meta property="og:image" content="https://baogutang.github.io/keyloom/assets/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Keyloom","applicationCategory":"UtilitiesApplication","operatingSystem":"macOS 26","description":"Menu bar app and firmware add-on for the NuPhy Kick75 keyboard: keys, lighting, macros and battery over cable, 2.4G and Bluetooth.","url":"https://baogutang.github.io/keyloom/","codeRepository":"https://github.com/baogutang/keyloom","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://baogutang.github.io/keyloom/assets/og.jpg"}
+</script>
+<script>
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem("keyloom-lang"); } catch (e) {}
+    var lang = saved || ((navigator.language || "").toLowerCase().indexOf("zh") === 0 ? "zh" : "en");
+    document.documentElement.dataset.lang = lang;
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112..125,600..900&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --canvas: #e8e8e5;
+    --dots: #cfcfca;
+    --paper: #fafaf8;
+    --ink: #2a2c2e;
+    --graphite: #5f6367;
+    --rule: #d9dad6;
+    --cap: #c6cbcd;
+    --cap-edge: #a9afb2;
+    --esc: #6ba543;
+    --knob: #d8432e;
+    --space: #e7c247;
+    --enter: #3d62d6;
+    --amber: #d9a92e;
+    --orange: #e07a2e;
+    --stale: #8e9196;
+    --code-bg: #2a2c2e;
+    --code-ink: #eeeeea;
+    --shadow: 0 1px 0 rgba(255, 255, 255, .7) inset, 0 18px 40px -22px rgba(42, 44, 46, .45);
+    --display: "Archivo", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+    --text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --canvas: #1c1d1e;
+      --dots: #2d2f31;
+      --paper: #26282a;
+      --ink: #ecece9;
+      --graphite: #a3a6a9;
+      --rule: #393b3e;
+      --cap: #4a4e52;
+      --cap-edge: #34373a;
+      --code-bg: #121314;
+      --shadow: 0 1px 0 rgba(255, 255, 255, .05) inset, 0 18px 40px -20px rgba(0, 0, 0, .8);
+    }
+  }
+  :root[data-lang="en"] [lang="zh-CN"], :root[data-lang="zh"] [lang="en"] { display: none !important; }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  body {
+    margin: 0;
+    background-color: var(--canvas);
+    background-image: radial-gradient(var(--dots) 1.1px, transparent 1.2px);
+    background-size: 22px 22px;
+    color: var(--ink);
+    font: 17px/1.6 var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+  a:hover { text-decoration-thickness: 2px; }
+  :focus-visible { outline: 3px solid var(--enter); outline-offset: 3px; border-radius: 6px; }
+  img { max-width: 100%; display: block; }
+  code { font: .88em/1.5 var(--mono); background: color-mix(in srgb, var(--ink) 8%, transparent); padding: .1em .35em; border-radius: 5px; }
+  pre { margin: 0; overflow-x: auto; background: var(--code-bg); color: var(--code-ink); border-radius: 12px; padding: 16px 18px; font: 14px/1.65 var(--mono); }
+  pre code { background: none; padding: 0; font: inherit; }
+  .wrap { width: min(1120px, 100% - 40px); margin-inline: auto; }
+
+  /* Top bar */
+  .top { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font: 800 20px/1 var(--display); font-stretch: 118%; text-decoration: none; }
+  .brand img { width: 34px; height: 34px; }
+  .top nav { display: flex; align-items: center; gap: 8px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 999px;
+    font: 600 15px/1 var(--text); text-decoration: none; border: 0; cursor: pointer;
+    background: var(--paper); color: var(--ink); box-shadow: 0 0 0 1px var(--rule) inset;
+  }
+  .pill.dark { background: var(--ink); color: var(--paper); box-shadow: none; }
+  .pill svg { width: 18px; height: 18px; }
+
+  /* Hero */
+  .hero { display: grid; grid-template-columns: 1.08fr .92fr; gap: 48px; align-items: center; padding: 48px 0 56px; }
+  .hero h1 {
+    font: 850 clamp(40px, 5.6vw, 70px)/1.02 var(--display); font-stretch: 122%; letter-spacing: -.02em; margin: 0 0 22px;
+  }
+  :root[data-lang="zh"] .hero h1 { font-stretch: 100%; letter-spacing: 0; line-height: 1.14; font-size: clamp(36px, 4.6vw, 58px); }
+  h1, h2, h3 { text-wrap: balance; }
+  .hero p.lede { font-size: 20px; color: var(--graphite); max-width: 34em; margin: 0 0 28px; }
+  .hero .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .hero .actions .pill { height: 46px; padding: 0 22px; font-size: 16px; }
+
+  /* The menu bar demo */
+  .demo { justify-self: stretch; }
+  .menubar {
+    display: flex; align-items: center; justify-content: flex-end; gap: 22px; height: 64px; padding: 0 22px;
+    border-radius: 16px; background: color-mix(in srgb, var(--paper) 78%, transparent);
+    backdrop-filter: blur(12px); box-shadow: var(--shadow), 0 0 0 1px var(--rule) inset;
+    color: var(--ink); font: 600 17px/1 var(--text);
+  }
+  .menubar .sys { display: flex; gap: 18px; color: var(--graphite); align-items: center; }
+  .menubar .sys svg { width: 20px; height: 20px; }
+  .item { display: flex; align-items: center; gap: 9px; padding: 9px 12px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 9%, transparent); font: 700 24px/1 var(--text); font-variant-numeric: tabular-nums; }
+  .item .link { width: 26px; height: 26px; display: none; }
+  .item .light { width: 15px; height: 15px; border-radius: 50%; background: var(--esc); }
+  .item .bolt { width: 18px; height: 24px; display: none; color: var(--esc); }
+  .demo[data-link="rx"] .item .rx, .demo[data-link="bt"] .item .bt, .demo[data-link="cable"] .item .cable { display: block; }
+  .demo[data-state="mid"] .light { background: var(--amber); }
+  .demo[data-state="low"] .light { background: var(--orange); animation: blink 2s steps(1, end) infinite; }
+  .demo[data-state="crit"] .light { background: var(--knob); animation: blink 1s steps(1, end) infinite; }
+  .demo[data-state="charge"] .light { display: none; }
+  .demo[data-state="charge"] .bolt { display: block; animation: breathe 2.4s ease-in-out infinite alternate; }
+  .demo[data-state="old"] .item { color: var(--stale); }
+  .demo[data-state="old"] .light { background: var(--stale); }
+  @keyframes blink { 0% { opacity: 1; } 50% { opacity: .12; } }
+  @keyframes breathe { from { opacity: 1; } to { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { .item .light, .item .bolt { animation: none !important; } }
+
+  .hint { margin: 0 0 12px; color: var(--graphite); font-size: 15px; }
+  .caps { display: flex; flex-wrap: wrap; gap: 10px; margin: 26px 0 16px; }
+  .cap {
+    min-width: 62px; height: 54px; padding: 0 14px; border-radius: 10px; cursor: pointer;
+    font: 800 16px/1 var(--display); font-stretch: 112%; color: var(--ink);
+    background: var(--paper); border: 1.5px solid var(--cap-edge);
+    box-shadow: 0 4px 0 var(--cap-edge), 0 6px 14px -8px rgba(0, 0, 0, .4);
+    transition: transform .08s, box-shadow .08s;
+  }
+  .cap:active, .cap[aria-pressed="true"] { transform: translateY(3px); box-shadow: 0 1px 0 var(--cap-edge); }
+  .cap[aria-pressed="true"] { color: #fff; border-color: transparent; }
+  .cap[data-s="good"][aria-pressed="true"], .cap[data-s="charge"][aria-pressed="true"] { background: var(--esc); }
+  .cap[data-s="mid"][aria-pressed="true"] { background: var(--space); color: #3a3000; }
+  .cap[data-s="low"][aria-pressed="true"] { background: var(--orange); }
+  .cap[data-s="crit"][aria-pressed="true"] { background: var(--knob); }
+  .cap[data-s="old"][aria-pressed="true"] { background: var(--stale); }
+  .caption { min-height: 3.2em; color: var(--graphite); font-size: 16px; margin: 0; }
+  .caption b { color: var(--ink); }
+  .caption > span { display: none; }
+  .demo[data-state="good"] .c-good, .demo[data-state="mid"] .c-mid, .demo[data-state="low"] .c-low,
+  .demo[data-state="crit"] .c-crit, .demo[data-state="charge"] .c-charge, .demo[data-state="old"] .c-old { display: inline; }
+
+  /* Window with a screenshot */
+  .window { border-radius: 16px; overflow: hidden; background: var(--paper); box-shadow: var(--shadow), 0 0 0 1px var(--rule); }
+  .window .bar { display: flex; gap: 8px; padding: 12px 14px; }
+  .window .bar i { width: 12px; height: 12px; border-radius: 50%; background: var(--rule); }
+  .window .bar i:nth-child(1) { background: #ec6a5e; }
+  .window .bar i:nth-child(2) { background: #f4bf4f; }
+  .window .bar i:nth-child(3) { background: #61c554; }
+  .shot { margin-bottom: 96px; }
+
+  section { padding: 0 0 104px; }
+  h2 { font: 850 clamp(30px, 3.6vw, 44px)/1.08 var(--display); font-stretch: 118%; letter-spacing: -.015em; margin: 0 0 16px; }
+  :root[data-lang="zh"] h2 { font-stretch: 100%; letter-spacing: 0; }
+  h3 { font: 700 21px/1.3 var(--text); margin: 0 0 8px; }
+  .intro { color: var(--graphite); font-size: 19px; max-width: 38em; margin: 0 0 36px; }
+
+  /* Connections: one panel, three columns */
+  .links { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--paper); border-radius: 18px; box-shadow: var(--shadow), 0 0 0 1px var(--rule); }
+  .links > div { padding: 28px 28px 30px; }
+  .links > div + div { border-left: 1px solid var(--rule); }
+  .links svg { width: 30px; height: 30px; margin-bottom: 14px; }
+  .links dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 14px 0 0; font-size: 15px; }
+  .links dt { color: var(--graphite); }
+  .links dl { align-items: baseline; }
+  .links dd { margin: 0; font: 850 28px/1.1 var(--display); font-stretch: 112%; font-variant-numeric: tabular-nums; }
+  .links p { margin: 0; color: var(--graphite); font-size: 15.5px; }
+
+  /* Feature rows */
+  .feature { display: grid; grid-template-columns: 1.35fr 1fr; gap: 44px; align-items: center; margin-bottom: 72px; }
+  .feature:nth-of-type(even) { grid-template-columns: 1fr 1.35fr; }
+  .feature:nth-of-type(even) .window { order: 2; }
+  .feature p { margin: 0 0 12px; color: var(--graphite); max-width: 32em; }
+  .feature ul { margin: 0; padding-left: 1.1em; color: var(--graphite); }
+  .feature li { margin: 4px 0; }
+
+  /* The wireless link */
+  .link-diagram { display: grid; grid-template-columns: 1fr 1.6fr 1fr 1.6fr 1fr; align-items: center; margin: 8px 0 40px; }
+  .node { background: var(--paper); border-radius: 14px; padding: 18px 16px; text-align: center; box-shadow: var(--shadow), 0 0 0 1px var(--rule); }
+  .node b { display: block; font: 800 17px/1.2 var(--display); font-stretch: 112%; }
+  .node small { color: var(--graphite); font-size: 13.5px; }
+  .node.kb { box-shadow: var(--shadow), 0 0 0 2px var(--esc); }
+  .lanes { display: grid; gap: 14px; padding: 0 10px; font-size: 13.5px; color: var(--graphite); }
+  .lane { position: relative; text-align: center; padding-bottom: 10px; }
+  .lane::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; border-radius: 2px; background: var(--enter); }
+  .lane.up::after { background: var(--esc); }
+  .lane::before { content: ""; position: absolute; bottom: -4.5px; width: 0; height: 0; border: 6px solid transparent; }
+  .lane.down::before { right: -4px; border-left: 9px solid var(--enter); border-right: 0; }
+  .lane.up::before { left: -4px; border-right: 9px solid var(--esc); border-left: 0; }
+  .points { display: grid; grid-template-columns: repeat(3, 1fr); gap: 34px; }
+  .points p { margin: 0; color: var(--graphite); font-size: 16px; }
+
+  /* Steps */
+  .steps { list-style: none; counter-reset: step; padding: 0; margin: 0; display: grid; gap: 22px; }
+  .steps > li { counter-increment: step; display: grid; grid-template-columns: 64px 1fr; gap: 20px; background: var(--paper); border-radius: 18px; padding: 26px 28px; box-shadow: var(--shadow), 0 0 0 1px var(--rule); }
+  .steps > li::before {
+    content: counter(step); display: grid; place-items: center; width: 56px; height: 52px; border-radius: 10px;
+    font: 850 22px/1 var(--display); color: #fff; background: var(--ink); box-shadow: 0 4px 0 color-mix(in srgb, var(--ink) 60%, #000);
+  }
+  .steps > li:nth-child(1)::before { background: var(--esc); box-shadow: 0 4px 0 #4c7d2d; }
+  .steps > li:nth-child(3)::before { background: var(--enter); box-shadow: 0 4px 0 #2a47a6; }
+  .steps > li > div, .hero > *, .feature > *, .links > div { min-width: 0; }
+  .steps p { margin: 0 0 14px; color: var(--graphite); }
+  .steps .needs { font-size: 15px; }
+  .copy { position: relative; }
+  .copy button { position: absolute; top: 10px; right: 10px; font: 600 13px/1 var(--text); padding: 7px 10px; border-radius: 7px; border: 0; cursor: pointer; background: #45484b; color: #eee; }
+
+  /* FAQ */
+  details { background: var(--paper); border-radius: 14px; padding: 18px 22px; box-shadow: 0 0 0 1px var(--rule); margin-bottom: 12px; }
+  summary { cursor: pointer; font-weight: 650; }
+  details p { margin: 12px 0 0; color: var(--graphite); }
+
+  footer { padding: 36px 0 56px; border-top: 1px solid var(--rule); color: var(--graphite); font-size: 14.5px; }
+  footer .row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; }
+  footer p { margin: 0 0 8px; max-width: 46em; }
+
+  @media (max-width: 900px) {
+    .hero { grid-template-columns: 1fr; padding-top: 24px; }
+    .feature, .feature:nth-of-type(even) { grid-template-columns: 1fr; gap: 22px; }
+    .feature:nth-of-type(even) .window { order: 0; }
+    .links { grid-template-columns: 1fr; }
+    .links > div + div { border-left: 0; border-top: 1px solid var(--rule); }
+    .link-diagram { grid-template-columns: 1fr; gap: 12px; }
+    .lanes { padding: 2px 0; gap: 4px; }
+    .lane { padding: 0; }
+    .lane::before, .lane::after { display: none; }
+    .lane.down > span::before { content: "↓  "; color: var(--enter); font-weight: 800; }
+    .lane.up > span::before { content: "↑  "; color: var(--esc); font-weight: 800; }
+    .points { grid-template-columns: 1fr; gap: 18px; }
+  }
+  @media (max-width: 560px) {
+    body { font-size: 16px; }
+    .menubar { gap: 14px; padding: 0 14px; }
+    .menubar .sys .clock { display: none; }
+    .steps > li { grid-template-columns: 1fr; padding: 22px; }
+    .top .pill.gh span { display: none; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-rx" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></g><circle cx="12" cy="12" r="2.1" fill="currentColor"/></symbol>
+  <symbol id="i-bt" viewBox="0 0 24 24"><path d="M7 7.5l10 9-5 4.5v-18l5 4.5-10 9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-cable" viewBox="0 0 24 24"><path d="M9 2.5v4M15 2.5v4M7 6.5h10v5a5 5 0 0 1-10 0zM12 16.5v5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 18 24"><path d="M11 1L2 14h6l-1.5 9L16 9.5h-6.2z" fill="currentColor"/></symbol>
+  <symbol id="i-gh" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></symbol>
+</svg>
+
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="#"><img src="assets/icon.png" alt="">Keyloom</a>
+    <nav>
+      <button class="pill" id="lang" type="button"><span lang="en">中文</span><span lang="zh-CN">English</span></button>
+      <a class="pill dark gh" href="https://github.com/baogutang/keyloom"><svg aria-hidden="true"><use href="#i-gh"/></svg><span>GitHub</span></a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div>
+        <h1><span lang="en">Your Kick75, set up from the Mac menu bar.</span><span lang="zh-CN">Kick75 的设置，<br>就在 Mac 状态栏里。</span></h1>
+        <p class="lede">
+          <span lang="en">Remap keys, set the lighting, record macros and keep an eye on the battery, whether the keyboard is on the cable, the 2.4G receiver or Bluetooth. Free and open source.</span>
+          <span lang="zh-CN">改键、调灯光、录宏、看电量。键盘插着线、用 2.4G 接收器还是蓝牙都能用。免费，开源。</span>
+        </p>
+        <div class="actions">
+          <a class="pill dark" href="https://github.com/baogutang/keyloom"><svg aria-hidden="true"><use href="#i-gh"/></svg><span lang="en">Get it on GitHub</span><span lang="zh-CN">去 GitHub 获取</span></a>
+          <a class="pill" href="#start"><span lang="en">How to install</span><span lang="zh-CN">怎么安装</span></a>
+        </div>
+      </div>
+
+      <div class="demo" id="demo" data-state="good" data-link="rx">
+        <p class="hint"><span lang="en">The menu bar item, live. Press a key to see each state.</span><span lang="zh-CN">状态栏图标的真实样子。按下面的键看各种状态。</span></p>
+        <div class="menubar" aria-label="Menu bar preview">
+          <div class="item" aria-live="polite">
+            <svg class="link rx" aria-label="2.4G"><use href="#i-rx"/></svg>
+            <svg class="link bt" aria-label="Bluetooth"><use href="#i-bt"/></svg>
+            <svg class="link cable" aria-label="Cable"><use href="#i-cable"/></svg>
+            <span id="pct">86%</span>
+            <span class="light"></span>
+            <svg class="bolt"><use href="#i-bolt"/></svg>
+          </div>
+          <div class="sys" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M2.5 9a14 14 0 0 1 19 0M5.8 12.4a9.3 9.3 0 0 1 12.4 0M9.1 15.8a4.6 4.6 0 0 1 5.8 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="19.3" r="1.5" fill="currentColor"/></svg>
+            <span class="clock">9:41</span>
+          </div>
+        </div>
+        <div class="caps" role="group" aria-label="Battery states">
+          <button class="cap" type="button" data-s="good" data-pct="86%" data-link="rx" aria-pressed="true">86</button>
+          <button class="cap" type="button" data-s="mid" data-pct="38%" data-link="rx" aria-pressed="false">38</button>
+          <button class="cap" type="button" data-s="low" data-pct="16%" data-link="bt" aria-pressed="false">16</button>
+          <button class="cap" type="button" data-s="crit" data-pct="7%" data-link="bt" aria-pressed="false">7</button>
+          <button class="cap" type="button" data-s="charge" data-pct="62%" data-link="cable" aria-pressed="false"><span lang="en">Charge</span><span lang="zh-CN">充电</span></button>
+          <button class="cap" type="button" data-s="old" data-pct="73%" data-link="bt" aria-pressed="false"><span lang="en">Old</span><span lang="zh-CN">旧读数</span></button>
+        </div>
+        <p class="caption">
+          <span class="c-good"><span lang="en"><b>51% and up:</b> a steady green light. Over 2.4G here.</span><span lang="zh-CN"><b>51% 以上：</b>绿灯常亮。这里是 2.4G 连接。</span></span>
+          <span class="c-mid"><span lang="en"><b>21–50%:</b> the light turns yellow.</span><span lang="zh-CN"><b>21%–50%：</b>变成黄灯。</span></span>
+          <span class="c-low"><span lang="en"><b>11–20%:</b> orange, blinking every 2 seconds. Over Bluetooth here.</span><span lang="zh-CN"><b>11%–20%：</b>橙灯，2 秒闪一次。这里是蓝牙连接。</span></span>
+          <span class="c-crit"><span lang="en"><b>10% or less:</b> red, blinking every second. Time to charge.</span><span lang="zh-CN"><b>10% 以下：</b>红灯，1 秒闪一次，该充电了。</span></span>
+          <span class="c-charge"><span lang="en"><b>Charging:</b> a green bolt that slowly breathes, with the plug in front.</span><span lang="zh-CN"><b>充电中：</b>绿色闪电慢慢明暗，前面是插线图标。</span></span>
+          <span class="c-old"><span lang="en"><b>Older than 10 minutes:</b> the number turns grey. A sleeping keyboard can't report, so a key press brings it back.</span><span lang="zh-CN"><b>读数超过 10 分钟：</b>数字变灰。键盘睡着时报不了电量，按一下键就恢复。</span></span>
+        </p>
+      </div>
+    </div>
+
+    <div class="window shot">
+      <div class="bar" aria-hidden="true"><i></i><i></i><i></i></div>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/keys-dark.webp">
+        <img src="assets/keys-light.webp" width="1600" height="1077" alt="Keyloom's main window: a drawing of the Kick75, the key picker and the battery panel">
+      </picture>
+    </div>
+
+    <section id="links">
+      <h2><span lang="en">One app, all three connections</span><span lang="zh-CN">一个 App，三种连接</span></h2>
+      <p class="intro">
+        <span lang="en">Everything works the same way on every connection: keys on all 8 layers, lighting, macros, backups and the battery. Nothing to install on the receiver, and no drivers. Times measured on a Kick75:</span>
+        <span lang="zh-CN">三种连接下功能完全一样：8 层按键、灯光、宏、备份和电量。不用动接收器，也不用装驱动。以下是在 Kick75 上的实测：</span>
+      </p>
+      <div class="links">
+        <div>
+          <svg aria-hidden="true"><use href="#i-cable"/></svg>
+          <h3><span lang="en">Cable</span><span lang="zh-CN">有线</span></h3>
+          <p><span lang="en">Changes apply as you click.</span><span lang="zh-CN">点一下就生效。</span></p>
+          <dl><dt><span lang="en">Full read</span><span lang="zh-CN">读全部设置</span></dt><dd>0.4 s</dd></dl>
+        </div>
+        <div>
+          <svg aria-hidden="true"><use href="#i-rx"/></svg>
+          <h3><span lang="en">2.4G receiver</span><span lang="zh-CN">2.4G 接收器</span></h3>
+          <p><span lang="en">Changes apply in about a second.</span><span lang="zh-CN">改动约 1 秒生效。</span></p>
+          <dl><dt><span lang="en">First read</span><span lang="zh-CN">第一次读</span></dt><dd>38 s</dd><dt><span lang="en">After that</span><span lang="zh-CN">之后</span></dt><dd>~1 s</dd></dl>
+        </div>
+        <div>
+          <svg aria-hidden="true"><use href="#i-bt"/></svg>
+          <h3><span lang="en">Bluetooth</span><span lang="zh-CN">蓝牙</span></h3>
+          <p><span lang="en">Changes apply in about a second.</span><span lang="zh-CN">改动约 1 秒生效。</span></p>
+          <dl><dt><span lang="en">First read</span><span lang="zh-CN">第一次读</span></dt><dd>36 s</dd><dt><span lang="en">After that</span><span lang="zh-CN">之后</span></dt><dd>~1 s</dd></dl>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <h2><span lang="en">Feels like the keyboard</span><span lang="zh-CN">用起来就像这把键盘</span></h2>
+      <p class="intro">
+        <span lang="en">The window draws your Kick75 and follows the layout of NuPhy's own configurator, so the categories and terms are the ones you already know. The interface is in Simplified Chinese.</span>
+        <span lang="zh-CN">窗口里画的就是你的 Kick75，布局照 NuPhy 官方改键工具，分类和叫法都是熟悉的。界面是简体中文。</span>
+      </p>
+
+      <div class="feature">
+        <div class="window"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/keys-picker-dark.webp"><img src="assets/keys-picker.webp" loading="lazy" width="1600" height="544" alt="Key picker: categories on the left, every key of the chosen category in the middle, the selected key with its modifiers on the right"></picture></div>
+        <div>
+          <h3><span lang="en">Keys on all 8 layers</span><span lang="zh-CN">8 层按键都能改</span></h3>
+          <p><span lang="en">Mac, Mac+Fn, Win, Win+Fn, side light and three spare layers. Pick from basic keys, media, lighting, layers, connection and system, macros and mouse.</span><span lang="zh-CN">Mac、Mac+Fn、Win、Win+Fn、侧灯和 3 个备用层。可选基本字符、多媒体字符、灯效字符、切换层、连接与系统、宏和鼠标。</span></p>
+          <ul>
+            <li><span lang="en">Add ⌃ ⇧ ⌥ ⌘ to any key, or give it a second job while held.</span><span lang="zh-CN">任何键都能加 ⌃ ⇧ ⌥ ⌘，或设成按住时做另一件事。</span></li>
+            <li><span lang="en">Search in English or Chinese: “space”, “cmd”, “音量”.</span><span lang="zh-CN">中英文都能搜：“音量”“space”“cmd”。</span></li>
+            <li><span lang="en">⌘Z undoes a change.</span><span lang="zh-CN">⌘Z 撤销。</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="feature">
+        <div class="window"><img src="assets/lights-dark.webp" loading="lazy" width="1600" height="1077" alt="Lighting page in dark mode"></div>
+        <div>
+          <h3><span lang="en">Lighting you can see change</span><span lang="zh-CN">灯光边调边看</span></h3>
+          <p><span lang="en">Every backlight effect, with brightness, speed and colour, including HEX. The keyboard follows as you drag and saves when you stop.</span><span lang="zh-CN">背光的所有效果，加上亮度、速度和颜色（支持 HEX）。拖动时键盘灯跟着变，停手就自动保存。</span></p>
+        </div>
+      </div>
+
+      <div class="feature">
+        <div class="window"><img src="assets/macros-light.webp" loading="lazy" width="1600" height="1077" alt="Macro page"></div>
+        <div>
+          <h3><span lang="en">Macros, recorded or built</span><span lang="zh-CN">宏：录下来，或一步步排</span></h3>
+          <p><span lang="en">16 macros sharing 2,384 bytes. Type them once to record, or line up steps: hold, tap, release, wait and type text.</span><span lang="zh-CN">16 个宏共用 2384 字节。直接按一遍录下来，或者一步步排：按住、按一下、松开、等待、打字。</span></p>
+        </div>
+      </div>
+
+      <div class="feature">
+        <div class="window"><img src="assets/backups-light.webp" loading="lazy" width="1600" height="1077" alt="Backup page"></div>
+        <div>
+          <h3><span lang="en">Backups before every risk</span><span lang="zh-CN">有风险之前，先备份</span></h3>
+          <p><span lang="en">Keyloom saves the keyboard on first connect, before the first change of each session and before every restore. Backups are plain JSON; the 30 newest automatic ones are kept.</span><span lang="zh-CN">第一次连接、每次连上后第一次修改前、每次恢复前，Keyloom 都会先备份。备份是普通 JSON 文件，自动备份保留最近 30 份。</span></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="how">
+      <h2><span lang="en">How the wireless link works</span><span lang="zh-CN">无线是怎么通的</span></h2>
+      <p class="intro">
+        <span lang="en">The receiver and Bluetooth only carry standard keyboard reports. Keyloom talks through two parts of them that typing leaves alone, with a small module in the keyboard's QMK firmware on the other end.</span>
+        <span lang="zh-CN">接收器和蓝牙只转发标准的键盘报告。Keyloom 借用其中打字用不到的两处来传数据，另一端是键盘 QMK 固件里的一个小模块。</span>
+      </p>
+      <div class="link-diagram">
+        <div class="node"><b>Mac</b><small>Keyloom</small></div>
+        <div class="lanes">
+          <div class="lane down"><span lang="en">LED report, the Caps Lock light</span><span lang="zh-CN">LED 报告，就是 Caps Lock 灯那个</span></div>
+          <div class="lane up"><span lang="en">reserved byte, CRC-16</span><span lang="zh-CN">保留字节，带 CRC-16</span></div>
+        </div>
+        <div class="node"><b><span lang="en">Receiver</span><span lang="zh-CN">接收器</span></b><small><span lang="en">or Bluetooth</span><span lang="zh-CN">或蓝牙</span></small></div>
+        <div class="lanes">
+          <div class="lane down"><span lang="en">3 bits over 2.4G, 8 over Bluetooth</span><span lang="zh-CN">2.4G 传 3 位，蓝牙传 8 位</span></div>
+          <div class="lane up"><span lang="en">acknowledgements and replies</span><span lang="zh-CN">回应和回复</span></div>
+        </div>
+        <div class="node kb"><b>Kick75</b><small><span lang="en">Keyloom firmware</span><span lang="zh-CN">Keyloom 固件</span></small></div>
+      </div>
+      <div class="points">
+        <p><span lang="en">Each change of the LED value carries one symbol, and the keyboard acknowledges it before the next. The firmware then runs the same VIA commands as over the cable.</span><span lang="zh-CN">LED 值每变一次带一个符号，键盘回应后才发下一个。固件收到后执行和插线时一样的 VIA 命令。</span></p>
+        <p><span lang="en">Pressing Caps Lock mid-transfer only garbles that frame: the keyboard waits for a pause and Keyloom sends it again. Your Caps Lock light keeps its real state.</span><span lang="zh-CN">传输中按了 Caps Lock 只会弄乱这一帧：键盘等电脑停一下，Keyloom 重发就好。Caps Lock 灯照常显示。</span></p>
+        <p><span lang="en">Over the air the firmware refuses to wipe the keyboard, jump to the bootloader or say which keys are down. Keyloom has no network access.</span><span lang="zh-CN">无线下，固件拒绝清空键盘、进入刷机模式，也拒绝回答哪些键正被按着。Keyloom 不联网。</span></p>
+      </div>
+    </section>
+
+    <section id="start">
+      <h2><span lang="en">Get started</span><span lang="zh-CN">开始使用</span></h2>
+      <p class="intro"><span lang="en">There is no signed download yet; building takes a few minutes.</span><span lang="zh-CN">还没有签名的安装包，自己编译几分钟就好。</span></p>
+      <ol class="steps">
+        <li>
+          <div>
+            <h3><span lang="en">Build the app</span><span lang="zh-CN">编译 App</span></h3>
+            <p class="needs"><span lang="en">Needs macOS 26 and Xcode 26, or the Command Line Tools with the macOS 26 SDK.</span><span lang="zh-CN">需要 macOS 26，以及 Xcode 26 或带 macOS 26 SDK 的 Command Line Tools。</span></p>
+            <div class="copy"><pre><code>git clone https://github.com/baogutang/keyloom.git
+cd keyloom
+sh Scripts/build.sh
+ditto dist/Keyloom.app ~/Applications/Keyloom.app
+open ~/Applications/Keyloom.app</code></pre><button type="button" data-copy><span lang="en">Copy</span><span lang="zh-CN">复制</span></button></div>
+          </div>
+        </li>
+        <li>
+          <div>
+            <h3><span lang="en">Allow Input Monitoring</span><span lang="zh-CN">允许“输入监控”</span></h3>
+            <p><span lang="en">For 2.4G and Bluetooth, turn Keyloom on under System Settings → Privacy &amp; Security → Input Monitoring. Keyloom has a button that takes you there. It reads only the reserved byte of the keyboard's reports, never your keys.</span><span lang="zh-CN">要用 2.4G 和蓝牙，在“系统设置 → 隐私与安全性 → 输入监控”里打开 Keyloom，App 里有按钮直接跳过去。Keyloom 只读键盘报告里的保留字节，不读你按了什么键。</span></p>
+          </div>
+        </li>
+        <li>
+          <div>
+            <h3><span lang="en">Add the Keyloom firmware</span><span lang="zh-CN">刷上 Keyloom 固件</span></h3>
+            <p><span lang="en">Wireless and the battery need it. It is NuPhy's published Kick75 source plus a small module, a watchdog and the factory 1.0.5 debounce. Back up in Keyloom first: a new build resets the keyboard's settings.</span><span lang="zh-CN">无线和电量都靠它。它是 NuPhy 公开的 Kick75 源码，加上一个小模块、看门狗和出厂 1.0.5 的消抖。先在 Keyloom 里备份：刷新编译的固件会重置键盘设置。</span></p>
+            <p><a href="https://github.com/baogutang/keyloom#the-firmware"><span lang="en">Build and flash instructions</span><span lang="zh-CN">编译和刷入说明</span></a></p>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section id="faq">
+      <h2><span lang="en">Questions</span><span lang="zh-CN">常见问题</span></h2>
+      <details>
+        <summary><span lang="en">Do I need the custom firmware?</span><span lang="zh-CN">一定要刷固件吗？</span></summary>
+        <p><span lang="en">Only for 2.4G, Bluetooth and the battery. NuPhy's firmware speaks VIA, so over the cable Keyloom can change keys, lighting and macros without it.</span><span lang="zh-CN">只有 2.4G、蓝牙和电量需要。官方固件支持 VIA，所以插线时不刷也能改按键、灯光和宏。</span></p>
+      </details>
+      <details>
+        <summary><span lang="en">Keyloom says the keyboard is asleep.</span><span lang="zh-CN">Keyloom 说键盘在休眠。</span></summary>
+        <p><span lang="en">Over 2.4G and Bluetooth the keyboard sleeps after a few idle minutes, and only a key press wakes it. Press any key and Keyloom carries on.</span><span lang="zh-CN">2.4G 和蓝牙下，键盘闲置几分钟就会休眠，只有按键能叫醒。按一下任意键，Keyloom 会接着读。</span></p>
+      </details>
+      <details>
+        <summary><span lang="en">Why no new battery number on the cable?</span><span lang="zh-CN">插线时为什么没有新的电量数字？</span></summary>
+        <p><span lang="en">With the mode switch on the cable, the wireless module doesn't measure the battery. Keyloom shows the last reading with the charging bolt.</span><span lang="zh-CN">模式开关在有线档时，无线模块不测电量。Keyloom 显示插线前最后一次的读数，加上充电图标。</span></p>
+      </details>
+      <details>
+        <summary><span lang="en">Does it work with other NuPhy keyboards?</span><span lang="zh-CN">支持别的 NuPhy 键盘吗？</span></summary>
+        <p><span lang="en">Only the Kick75 ANSI for now. Boards built on the same NuPhy source should be close, and pull requests are welcome.</span><span lang="zh-CN">目前只支持 Kick75 ANSI。用同一套 NuPhy 源码的键盘应该改动不大，欢迎提 PR。</span></p>
+      </details>
+    </section>
+  </main>
+
+  <footer>
+    <div class="row">
+      <div>
+        <p><span lang="en">Keyloom is an independent project, not made, endorsed or supported by NuPhy. NuPhy and Kick75 are trademarks of their owner. Flashing firmware is at your own risk.</span><span lang="zh-CN">Keyloom 是个人项目，不是 NuPhy 出品，也没有得到 NuPhy 的认可或支持。NuPhy 和 Kick75 是其所有者的商标。刷固件风险自负。</span></p>
+        <p><span lang="en">App under the MIT License, firmware under GPL-2.0-or-later. Built on QMK and VIA.</span><span lang="zh-CN">App 使用 MIT 许可证，固件使用 GPL-2.0 或更新版本。基于 QMK 和 VIA。</span></p>
+      </div>
+      <p><a href="https://github.com/baogutang/keyloom">github.com/baogutang/keyloom</a></p>
+    </div>
+  </footer>
+</div>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+    document.getElementById("lang").addEventListener("click", function () {
+      var next = root.dataset.lang === "zh" ? "en" : "zh";
+      root.dataset.lang = next;
+      root.lang = next === "zh" ? "zh-CN" : "en";
+      try { localStorage.setItem("keyloom-lang", next); } catch (e) {}
+    });
+
+    var demo = document.getElementById("demo");
+    var pct = document.getElementById("pct");
+    var caps = demo.querySelectorAll(".cap");
+    caps.forEach(function (cap) {
+      cap.addEventListener("click", function () {
+        caps.forEach(function (c) { c.setAttribute("aria-pressed", c === cap ? "true" : "false"); });
+        demo.dataset.state = cap.dataset.s;
+        demo.dataset.link = cap.dataset.link;
+        pct.textContent = cap.dataset.pct;
+      });
+    });
+
+    document.querySelectorAll("[data-copy]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        var text = button.parentElement.querySelector("code").textContent;
+        navigator.clipboard.writeText(text).then(function () {
+          button.dataset.done = "1";
+          var spans = button.querySelectorAll("span");
+          spans[0].textContent = "Copied"; spans[1].textContent = "已复制";
+          setTimeout(function () { spans[0].textContent = "Copy"; spans[1].textContent = "复制"; }, 1600);
+        });
+      });
+    });
+  })();
+</script>
+</body>
+</html>

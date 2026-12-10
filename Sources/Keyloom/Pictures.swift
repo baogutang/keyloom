@@ -16,7 +16,9 @@ enum Pictures {
                 var s = file.snapshot
                 s.set(0x7E0C, layer: 0, KeyPosition(0, 16))
                 s.set(0x0806, layer: 0, KeyPosition(0, 9))
-                model.showSample(s, original: file.snapshot)
+                let sample: [MacroStep] = [.down(0xE3), .tap(0x06), .up(0xE3), .delay(80), .text("Hello from Keyloom!")]
+                s.macros = (try? MacroCodec.encode([sample], capacity: s.macros.count)) ?? s.macros
+                model.showSample(s, original: file.snapshot, link: .receiver, reading: BatteryReading(percent: 86, power: .battery, date: Date()))
                 model.page = page
                 model.selected = page == .keys ? KeyPosition(0, 9) : nil
                 save(MainView(model: model).environment(\.frozenClock, 1300), CGSize(width: 1280, height: 830), dark, folder.appending(path: "\(name)-\(page).png"))
