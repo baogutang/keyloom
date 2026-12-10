@@ -1,4 +1,5 @@
 import KeyloomCore
+import KeyloomDevice
 import SwiftUI
 
 /// Keyboard on top, tabs and their panel below, the same arrangement as NuPhyIO.
@@ -176,7 +177,7 @@ private struct InfoCard: View {
                     .frame(height: 6)
                     Text("\(s.state) · \(s.updated)更新").font(.system(size: 11)).foregroundStyle(Theme.secondary)
                     if let hint = model.batteryHint { Text(hint).note() }
-                    if percent == 100, model.link == .bluetooth, s.state != "充电中" {
+                    if percent == 100, model.link == .bluetooth, model.reading?.power == .unknown {
                         Text("充电时会一直显示 100%。").note()
                     }
                 } else {
@@ -213,18 +214,13 @@ private struct InfoCard: View {
     private var batteryFallbackTitle: String {
         switch model.link {
         case .none: "未连接"
-        case .bluetooth: model.bluetoothProblem == nil ? "等待读数…" : "读不到"
-        case .wired, .receiver: "读不到"
+        case .wired, .receiver, .bluetooth:
+            model.needsInputMonitoring || model.statusRefused || (model.link == .bluetooth && model.bluetoothProblem != nil) ? "读不到" : "等待读数…"
         }
     }
 
     private var batteryFallbackHint: String {
-        switch model.link {
-        case .none: "没找到键盘，请检查开关或连线。"
-        case .wired: "有线连接不报电量，切到蓝牙可看。"
-        case .receiver: "2.4G 连接不报电量，切到蓝牙可看。"
-        case .bluetooth: model.bluetoothProblem ?? "按一下键盘可更快更新。"
-        }
+        model.batteryMissingReason
     }
 
     private var isFailure: Bool { if case .failed = model.access { true } else { false } }
@@ -234,7 +230,7 @@ private struct InfoCard: View {
         case .ready: "可以修改"
         case .reading: "正在读键盘"
         case .failed: "没读到键盘"
-        case .offline: model.snapshot == nil ? "还没插线" : "现在只能看"
+        case .offline: model.snapshot == nil ? "还没连上" : "现在只能看"
         }
     }
 
@@ -256,9 +252,9 @@ private struct InfoCard: View {
     private var offlineDetail: String {
         let tail = model.snapshot == nil ? "" : "下方是上次读到的设置。"
         if model.link == .none {
-            return model.snapshot == nil ? "插上线连到这台 Mac 就能改设置。" : "键盘没连上，插线后才能改。" + tail
+            return model.snapshot == nil ? "用线、2.4G 或蓝牙连上这台 Mac 就能改设置。" : "键盘没连上，连上后才能改。" + tail
         }
-        return "\(model.link.name)下不能改设置，需插线。" + tail
+        return "正在连接\(model.link.name)键盘。" + tail
     }
 }
 
@@ -366,13 +362,19 @@ private struct EmptyState: View {
                 Image(systemName: "exclamationmark.triangle").font(.system(size: 30, weight: .medium)).foregroundStyle(Theme.faint)
                 Text("没读到键盘").font(.system(size: 15, weight: .heavy))
                 Text(why).note()
-                Button("重试") { model.connect() }
-                    .buttonStyle(PlainActionStyle(prominent: true))
-                    .padding(.top, 2)
+                HStack(spacing: 8) {
+                    if model.needsInputMonitoring {
+                        Button("打开输入监控设置") { NSWorkspace.shared.open(URL(string: InputMonitoring.settingsURL)!) }
+                            .buttonStyle(PlainActionStyle(prominent: true))
+                    }
+                    Button("重试") { model.connect() }
+                        .buttonStyle(PlainActionStyle(prominent: !model.needsInputMonitoring))
+                }
+                .padding(.top, 2)
             case .offline, .ready:
-                Image(systemName: "cable.connector").font(.system(size: 30, weight: .medium)).foregroundStyle(Theme.faint)
-                Text(model.link == .none ? "插上线，把 Kick75 连到这台 Mac" : "现在是\(model.link.name)连接，插上线才能改设置").font(.system(size: 15, weight: .heavy))
-                Text("首次插线会自动备份键盘现在的设置。").note()
+                Image(systemName: "keyboard").font(.system(size: 30, weight: .medium)).foregroundStyle(Theme.faint)
+                Text(model.link == .none ? "打开 Kick75，用线、2.4G 或蓝牙连到这台 Mac" : "正在连接\(model.link.name)键盘…").font(.system(size: 15, weight: .heavy))
+                Text("首次连接会自动备份键盘现在的设置。").note()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

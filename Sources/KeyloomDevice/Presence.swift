@@ -40,7 +40,7 @@ public enum Presence {
         return found
     }
 
-    private static func eachNuPhyInterface(_ body: (io_service_t) -> Void) {
+    static func eachNuPhyInterface(_ body: (io_service_t) -> Void) {
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(kIOHIDDeviceKey), &iterator) == KERN_SUCCESS else { return }
         defer { IOObjectRelease(iterator) }
@@ -50,7 +50,7 @@ public enum Presence {
         }
     }
 
-    private static func number(_ service: io_service_t, _ key: String) -> Int? {
+    static func number(_ service: io_service_t, _ key: String) -> Int? {
         IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? Int
     }
 }

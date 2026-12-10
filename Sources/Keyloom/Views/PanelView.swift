@@ -1,5 +1,6 @@
 import AppKit
 import KeyloomCore
+import KeyloomDevice
 import ServiceManagement
 import SwiftUI
 
@@ -50,6 +51,10 @@ struct PanelView: View {
                 }
                 .buttonStyle(PlainActionStyle(prominent: true, small: true))
             }
+            if model.needsInputMonitoring {
+                Button("打开输入监控设置") { NSWorkspace.shared.open(URL(string: InputMonitoring.settingsURL)!) }
+                    .buttonStyle(PlainActionStyle(prominent: true, small: true))
+            }
             if let loginError {
                 Text(loginError).font(.system(size: 11)).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true)
             }
@@ -71,10 +76,9 @@ struct PanelView: View {
     }
 
     private func hintText(for s: StatusDisplay) -> String? {
-        if s.percent == nil, s.link == .wired || s.link == .receiver {
-            return "\(s.link.name)连接不报电量，切到蓝牙可看。"
-        }
-        if s.percent == 100, s.link == .bluetooth, s.state != "充电中" {
+        if s.percent == nil, s.link != .none { return model.batteryMissingReason }
+        // Only the Bluetooth battery service is used here, and it cannot tell charging apart.
+        if s.percent == 100, s.link == .bluetooth, model.reading?.power == .unknown {
             if let base = model.batteryHint { return "\(base) 充电时会一直显示 100%。" }
             return "充电时会一直显示 100%。"
         }

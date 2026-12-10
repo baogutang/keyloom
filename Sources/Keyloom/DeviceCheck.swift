@@ -13,6 +13,11 @@ enum DeviceCheck {
             print("read everything: \(Int(Date().timeIntervalSince(start) * 1000)) ms")
             print("lighting:", before.lighting)
             print("macros:", MacroCodec.decode(before.macros).filter { !$0.isEmpty }.count, "in use")
+            let t = Date()
+            do {
+                let s = try await channel.status()
+                print("status: \(s.mode) linked \(s.linked) power \(s.power) percent \(s.percent.map(String.init) ?? "-") watchdog resets \(s.watchdogResets) (\(Int(Date().timeIntervalSince(t) * 1000)) ms)")
+            } catch { print("status:", error.localizedDescription) }
             guard write else { return 0 }
 
             let url = try BackupStore.save(before, label: "check")

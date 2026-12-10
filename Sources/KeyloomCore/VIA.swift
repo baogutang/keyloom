@@ -19,6 +19,8 @@ public enum VIARequest: Equatable, Sendable {
     case readLighting(LightingField)
     case writeLighting(LightingField, UInt8, UInt8)
     case saveLighting
+    /// Keyloom firmware only: the status block at [3..<11] and diagnostics at [11..<19]. Older firmware refuses it.
+    case keyloomStatus
 
     public static let payloadLimit = 28
     static let rgbMatrix: UInt8 = 3
@@ -37,6 +39,7 @@ public enum VIARequest: Equatable, Sendable {
         case let .readLighting(field): [0x08, Self.rgbMatrix, field.rawValue]
         case let .writeLighting(field, a, b): [0x07, Self.rgbMatrix, field.rawValue, a, b]
         case .saveLighting: [0x09, Self.rgbMatrix]
+        case .keyloomStatus: [0x08, 0x00, 0x40]
         }
     }
 
@@ -46,7 +49,7 @@ public enum VIARequest: Equatable, Sendable {
         switch self {
         case .protocolVersion, .layerCount, .macroCount, .macroSize: 1
         case .readKeymap, .readMacros, .writeMacros, .readKey, .writeKey: 4
-        case .readLighting, .writeLighting: 3
+        case .readLighting, .writeLighting, .keyloomStatus: 3
         case .saveLighting: 2
         }
     }

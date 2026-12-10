@@ -14,5 +14,6 @@ if [ ! -f .build/icon/AppIcon.icns ] || [ Scripts/make-icon.swift -nt .build/ico
   iconutil -c icns .build/icon/AppIcon.iconset -o .build/icon/AppIcon.icns
 fi
 cp .build/icon/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
-codesign --force --sign - --identifier cn.niko.Keyloom "$app"
+# Signed by identifier, so macOS keeps the Input Monitoring grant across rebuilds.
+codesign --force --sign - --identifier cn.niko.Keyloom -r='designated => identifier "cn.niko.Keyloom"' "$app"
 echo "built $app"

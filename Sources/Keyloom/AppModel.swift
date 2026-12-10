@@ -40,9 +40,17 @@ final class AppModel {
     private(set) var level: BatteryLevel?
     private(set) var now = Date()
     private(set) var bluetoothAccess: BluetoothBattery.Access = .allowed
+    /// The latest status from the Keyloom firmware, pushed or asked for.
+    private(set) var keyboardStatus: KeyboardStatus?
+    private(set) var statusAt: Date?
+    /// The firmware refused the status request: it is not the Keyloom firmware.
+    private(set) var statusRefused = false
 
     @ObservationIgnored let undoManager = UndoManager()
-    @ObservationIgnored private let channel = SettingsChannel()
+    @ObservationIgnored private lazy var channel = SettingsChannel(onStatus: { [weak self] status in
+        Task { @MainActor in self?.gotStatus(status) }
+    })
+    @ObservationIgnored private var checking = false
     @ObservationIgnored private var monitor: PresenceMonitor?
     @ObservationIgnored private var linkCheck: Task<Void, Never>?
     @ObservationIgnored private var tail: Task<Void, Never>?
@@ -56,7 +64,24 @@ final class AppModel {
     @ObservationIgnored private var clock: Timer?
 
     var canEdit: Bool { access == .ready }
-    var status: StatusDisplay { .make(link: link, reading: reading, level: level, now: now) }
+    var status: StatusDisplay { .make(link: shownLink, reading: reading, level: level, now: now) }
+    /// How the keyboard really talks to the Mac: with the cable in for charging it may still type over the air.
+    var shownLink: KeyboardLink {
+        guard link != .none, let s = keyboardStatus, s.linked, let at = statusAt,
+              now.timeIntervalSince(at) < StatusDisplay.staleAfter, s.mode.link != .none else { return link }
+        return s.mode.link
+    }
+    /// Over the air the Keyloom firmware is reached through the keyboard's own reports, which macOS
+    /// opens only with Input Monitoring.
+    var needsInputMonitoring: Bool { (link == .receiver || link == .bluetooth) && InputMonitoring.state != .granted }
+    /// Why there is no battery number, when there is none.
+    var batteryMissingReason: String {
+        if link == .none { return "没找到键盘，请检查开关或连线。" }
+        if needsInputMonitoring { return "打开“输入监控”权限后才能读电量。" }
+        if statusRefused { return "键盘用的不是 Keyloom 固件，读不到电量。" }
+        if link == .bluetooth, let bluetoothProblem { return bluetoothProblem }
+        return "正在读电量，按一下键盘可更快更新。"
+    }
     /// Why there is no battery number over Bluetooth, when the reason is on the Mac.
     var bluetoothProblem: String? {
         switch bluetoothAccess {
@@ -66,7 +91,7 @@ final class AppModel {
         case .off: "Mac 的蓝牙关着。"
         }
     }
-    var batteryHint: String? { (link == .bluetooth && reading == nil ? bluetoothProblem : nil) ?? status.hint }
+    var batteryHint: String? { (reading == nil ? batteryMissingReason : nil) ?? status.hint }
     /// Size of the connected keyboard's macro space, as it reported it.
     var macroCapacity: Int { snapshot?.macros.count ?? Kick75.macroBytesRange.lowerBound }
     var macros: [[MacroStep]] { snapshot.map { MacroCodec.decode($0.macros) } ?? Array(repeating: [], count: Kick75.macroSlots) }
@@ -76,9 +101,13 @@ final class AppModel {
     func start() {
         reloadBackups()
         if let file = try? BackupStore.load(BackupStore.lastRead) { snapshot = file.snapshot }
+        channel.remember(snapshot)
         monitor = PresenceMonitor { [weak self] in MainActor.assumeIsolated { self?.linkMayHaveChanged() } }
         clock = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
+            MainActor.assumeIsolated {
+                self?.tick()
+                self?.checkStatus()
+            }
         }
         clock?.tolerance = 5
         refreshLink()
@@ -105,16 +134,22 @@ final class AppModel {
 
     private func refreshLink() {
         let new = Presence.link()
-        if new != link {
+        let changed = new != link
+        if changed {
             link = new
-            if new != .bluetooth {
+            statusRefused = false
+            if new == .none {
                 reading = nil
                 level = nil
+                keyboardStatus = nil
+                statusAt = nil
                 smoother.reset()
             }
         }
-        if new == .wired {
-            if access == .offline { connect() }
+        if new != .none {
+            // Nothing asked for it yet, so a sleeping keyboard is left asleep.
+            if access == .offline || (changed && access != .reading) { connect(wakes: false) }
+            checkStatus(force: changed)
         } else if access != .offline {
             access = .offline
             undoManager.removeAllActions()
@@ -128,14 +163,19 @@ final class AppModel {
         tick()
     }
 
-    func connect() {
-        guard access != .reading else { return }
+    func connect(wakes: Bool = true) {
+        guard access != .reading, link != .none else { return }
+        if needsInputMonitoring {
+            if InputMonitoring.state == .unknown { InputMonitoring.ask() } // macOS asks the user
+            access = .failed(DeviceError.needsInputMonitoring.localizedDescription)
+            return
+        }
         access = .reading
         backedUp = false
         enqueue { [self] in
             do {
-                let s = try await channel.snapshot()
-                guard link == .wired else { return access = .offline }
+                let s = try await channel.snapshot(wakes: wakes)
+                guard link != .none else { return access = .offline }
                 snapshot = s
                 lightSent = s.lighting
                 access = .ready
@@ -143,7 +183,7 @@ final class AppModel {
                 reloadBackups()
                 rememberLastRead()
             } catch {
-                access = link == .wired ? .failed(error.localizedDescription) : .offline
+                access = link != .none ? .failed(error.localizedDescription) : .offline
             }
         }
     }
@@ -153,7 +193,43 @@ final class AppModel {
         StatusFile.write(status, reading: reading, problem: link == .bluetooth ? bluetoothProblem : nil)
     }
 
+    /// Asks the keyboard for its status now and then; over the air it also pushes changes while in use.
+    private func checkStatus(force: Bool = false) {
+        guard link != .none, !checking, !needsInputMonitoring, !(statusRefused && !force) else { return }
+        let age = statusAt.map { Date().timeIntervalSince($0) } ?? .infinity
+        guard force || age >= (link == .wired ? 25 : 300) else { return }
+        checking = true
+        Task { [self] in
+            defer { checking = false }
+            do { gotStatus(try await channel.status()) }
+            catch let e as DeviceError where e == .refused { statusRefused = true }
+            catch {}
+        }
+    }
+
+    private func gotStatus(_ s: KeyboardStatus) {
+        keyboardStatus = s
+        statusAt = Date()
+        statusRefused = false
+        // While charging the module's number is not the battery's: show the last one from before, which
+        // the keyboard cannot report over the cable anyway.
+        let lastOnBattery = UserDefaults.standard.object(forKey: "lastBatteryPercent") as? Int
+        if let percent = s.power == .charging ? lastOnBattery ?? s.percent : s.percent {
+            if s.power != reading?.power { smoother.reset() } // plugging in or out moves the reading at once
+            let shown = smoother.add(percent)
+            if s.power == .battery { UserDefaults.standard.set(shown, forKey: "lastBatteryPercent") }
+            if s.power == .full { UserDefaults.standard.set(100, forKey: "lastBatteryPercent") }
+            level = .next(after: level, percent: shown)
+            reading = BatteryReading(percent: shown, power: s.power, date: Date())
+        }
+        // The keyboard is awake now: finish a connection that found it asleep.
+        if case .failed = access, !needsInputMonitoring { connect(wakes: false) }
+        tick()
+    }
+
     private func gotBattery(_ percent: Int) {
+        // The Keyloom firmware's own status is better: it knows about charging.
+        if let statusAt, Date().timeIntervalSince(statusAt) < StatusDisplay.staleAfter { return }
         let shown = smoother.add(percent)
         level = .next(after: level, percent: shown)
         reading = BatteryReading(percent: shown, power: .unknown, date: Date())
@@ -351,7 +427,7 @@ final class AppModel {
         switch access {
         case .reading: "正在读键盘，稍等一下。"
         case let .failed(why): why
-        default: link == .none ? "键盘没连上。插上线后再改。" : "现在是\(link.name)连接。原厂固件只能插线修改。"
+        default: link == .none ? "键盘没连上。打开键盘开关，或插上线。" : "正在连接键盘，稍等一下。"
         }
     }
 

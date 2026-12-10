@@ -4,7 +4,7 @@ import IOKit.hid
 import KeyloomCore
 
 public enum DeviceError: Error, Equatable {
-    case notConnected, openFailed(Int32), noReply, refused, unexpectedDevice, verifyFailed, forbiddenKey
+    case notConnected, openFailed(Int32), noReply, refused, unexpectedDevice, verifyFailed, forbiddenKey, needsInputMonitoring, asleep
 }
 
 extension DeviceError: LocalizedError {
@@ -17,6 +17,8 @@ extension DeviceError: LocalizedError {
         case .unexpectedDevice: "这不是 Keyloom 支持的 Kick75。"
         case .verifyFailed: "写进去的内容和读回来的不一样，已停止。"
         case .forbiddenKey: "这个按键功能有风险，Keyloom 不会写进键盘。"
+        case .needsInputMonitoring: "要在“系统设置 → 隐私与安全性 → 输入监控”里打开 Keyloom，才能无线连接键盘。"
+        case .asleep: "键盘在休眠，或者还在用原厂固件。按一下键盘任意键再试。"
         }
     }
 }
