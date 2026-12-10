@@ -73,7 +73,7 @@ final class StatusItemController: NSObject {
         switch motion {
         case .steady: nil
         case .blink: 0.1
-        case .breathe: 1 / 15
+        case .breathe: 1 / 10
         }
     }
 

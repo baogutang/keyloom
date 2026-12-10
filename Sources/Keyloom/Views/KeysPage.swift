@@ -60,7 +60,7 @@ struct KeysPage: View {
     private var choices: some View {
         Card(title: query.isEmpty ? section.rawValue : "搜索“\(query)”") {
             if !model.canEdit {
-                Text("插上线后才能改").font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                Text("\(model.editHint)改").font(.system(size: 12)).foregroundStyle(Theme.secondary)
             } else if key == nil {
                 Text("先点上面键盘上的一个键").font(.system(size: 12)).foregroundStyle(Theme.secondary)
             } else if !mods.isEmpty {
@@ -71,7 +71,7 @@ struct KeysPage: View {
         } content: {
             Group {
                 if query.isEmpty, section == .basic {
-                    BasicBoard(current: picked ?? 0xFFFF, windows: isWindowsLayer) { assign($0) }.padding(8)
+                    BasicBoard(current: picked ?? 0xFFFF, windows: isWindowsLayer, combining: combining) { assign($0) }.padding(8)
                 } else {
                     grid
                 }
@@ -227,7 +227,7 @@ struct KeysPage: View {
                     if let o = model.original?.code(layer: model.layer, key.position), o != code {
                         Button { model.assign(o, layer: model.layer, at: key.position) } label: { Text("改回最初的 \(short(o))").frame(maxWidth: .infinity) }
                             .buttonStyle(PlainActionStyle(prominent: true))
-                            .help("恢复为首次连接备份时的功能")
+                            .help("恢复成第一次连接时备份的功能")
                     }
                     HStack(spacing: 6) {
                         Button { model.assign(Keycodes.transparent, layer: model.layer, at: key.position) } label: { Text("沿用下层").frame(maxWidth: .infinity) }

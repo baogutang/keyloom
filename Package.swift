@@ -19,5 +19,16 @@ let package = Package(
             dependencies: ["KeyloomCore"],
             swiftSettings: [.unsafeFlags(["-plugin-path", testingMacros])]
         ),
+        // The real firmware code (Firmware/keyloom.c) on a model of the radio, for the tests below.
+        .target(
+            name: "KeyloomFirmwareSim",
+            path: "Tests/FirmwareSim",
+            cSettings: [.headerSearchPath("stub"), .unsafeFlags(["-w"])]
+        ),
+        .testTarget(
+            name: "KeyloomDeviceTests",
+            dependencies: ["KeyloomDevice", "KeyloomCore", "KeyloomFirmwareSim"],
+            swiftSettings: [.unsafeFlags(["-plugin-path", testingMacros])]
+        ),
     ]
 )

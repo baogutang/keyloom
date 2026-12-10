@@ -68,7 +68,10 @@ public final class PresenceMonitor {
         IONotificationPortSetDispatchQueue(port, .main)
         for kind in [kIOFirstMatchNotification, kIOTerminatedNotification] {
             var iterator: io_iterator_t = 0
-            let result = IOServiceAddMatchingNotification(port, kind, IOServiceMatching(kIOHIDDeviceKey), { context, iterator in
+            // Only NuPhy devices: a mouse or headset coming and going is no reason to look.
+            let matching = IOServiceMatching(kIOHIDDeviceKey) as NSMutableDictionary
+            matching[kIOHIDVendorIDKey] = Kick75.vendorID
+            let result = IOServiceAddMatchingNotification(port, kind, matching, { context, iterator in
                 PresenceMonitor.drain(iterator)
                 if let context { Unmanaged<Box>.fromOpaque(context).takeUnretainedValue().changed() }
             }, Unmanaged.passUnretained(box).toOpaque(), &iterator)

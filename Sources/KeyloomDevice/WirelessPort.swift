@@ -6,13 +6,7 @@ import KeyloomCore
 /// The Kick75's own keyboard interface over the 2.4G receiver or Bluetooth. Keyloom writes its LED byte
 /// and reads the reserved byte of its boot reports. Every other byte of a report is dropped unread, so no
 /// keystroke is ever seen or kept. Opening a keyboard interface needs Input Monitoring.
-final class WirelessPort: @unchecked Sendable {
-    enum Event: Sendable {
-        case ack(open: Bool, echo: UInt8)
-        case frame(type: UInt8, payload: [UInt8])
-        case broken(type: UInt8)
-    }
-
+final class WirelessPort: TunnelPort, @unchecked Sendable {
     let link: KeyboardLink
     /// Over Bluetooth all eight LED bits reach the keyboard; over 2.4G only three.
     let wide: Bool
@@ -21,14 +15,12 @@ final class WirelessPort: @unchecked Sendable {
     private let ledReportID: Int
     private let callbacks = DispatchQueue(label: "cn.niko.Keyloom.wireless.callbacks")
     private let lock = NSLock()
-    private var decoder = UplinkDecoder()
-    private var inbox: [Event] = []
-    private let arrived = DispatchSemaphore(value: 0)
+    private let uplink: UplinkReceiver
     private let buffer: UnsafeMutablePointer<UInt8>
     private let bufferSize: Int
     private let cancelled = DispatchSemaphore(value: 0)
     private var isOpen = true
-    private let onStatus: @Sendable (KeyboardStatus) -> Void
+    private var gone = false // the device went away (a receiver that re-enumerated, say)
 
     /// Status pushed by the keyboard goes to `onStatus`, on a private queue; everything else waits for `next`.
     init(link: KeyboardLink, onStatus: @escaping @Sendable (KeyboardStatus) -> Void) throws {
@@ -42,7 +34,7 @@ final class WirelessPort: @unchecked Sendable {
         self.wide = link == .bluetooth
         self.device = device
         self.ledReportID = reportID
-        self.onStatus = onStatus
+        uplink = UplinkReceiver(onStatus: onStatus)
         bufferSize = max((IOHIDDeviceGetProperty(device, kIOHIDMaxInputReportSizeKey as CFString) as? Int) ?? 0, 16)
         buffer = .allocate(capacity: bufferSize)
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -58,7 +50,12 @@ final class WirelessPort: @unchecked Sendable {
             } else {
                 return
             }
-            Unmanaged<WirelessPort>.fromOpaque(context).takeUnretainedValue().received(byte)
+            Unmanaged<WirelessPort>.fromOpaque(context).takeUnretainedValue().uplink.received(byte)
+        }, context)
+        IOHIDDeviceRegisterRemovalCallback(device, { context, _, _ in
+            guard let context else { return }
+            let port = Unmanaged<WirelessPort>.fromOpaque(context).takeUnretainedValue()
+            port.lock.withLock { port.gone = true }
         }, context)
         let done = cancelled
         IOHIDDeviceSetDispatchQueue(device, callbacks)
@@ -74,12 +71,15 @@ final class WirelessPort: @unchecked Sendable {
         isOpen = false
         lock.unlock()
         IOHIDDeviceCancel(device)
-        _ = cancelled.wait(timeout: .now() + 1)
+        // Until the cancel handler has run a late input report may still land in the buffer: if it
+        // never runs, the buffer is left allocated rather than freed under it.
+        let cancelledInTime = cancelled.wait(timeout: .now() + 1) == .success
         IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
-        buffer.deallocate()
+        if cancelledInTime { buffer.deallocate() }
     }
 
-    var isAlive: Bool { lock.withLock { isOpen } }
+    /// Open, and the device still there.
+    var isAlive: Bool { lock.withLock { isOpen && !gone } }
 
     /// Writes the keyboard LED output report.
     func write(_ value: UInt8) throws {
@@ -90,46 +90,10 @@ final class WirelessPort: @unchecked Sendable {
     }
 
     /// The next acknowledgement or frame, or nil when none came before `deadline`.
-    func next(before deadline: DispatchTime) -> Event? {
-        guard arrived.wait(timeout: deadline) == .success else { return nil }
-        return lock.withLock { inbox.isEmpty ? nil : inbox.removeFirst() }
-    }
-
-    func clear() {
-        while arrived.wait(timeout: .now()) == .success {}
-        lock.withLock { inbox.removeAll() }
-    }
-
-    /// Grows with every new data symbol: while it does, a frame is still coming.
-    var dataSymbols: Int { lock.withLock { decoder.dataSymbols } }
-    var inFrame: Bool { lock.withLock { decoder.inFrame } }
-
-    private func received(_ byte: UInt8) {
-        var status: [KeyboardStatus] = []
-        var queued = 0
-        lock.withLock {
-            for e in decoder.feed(byte) {
-                switch e {
-                case let .frame(type, payload) where type == Tunnel.FrameType.status.rawValue:
-                    if let s = KeyboardStatus(payload) { status.append(s) }
-                case let .frame(type, payload):
-                    inbox.append(.frame(type: type, payload: payload))
-                    queued += 1
-                case let .ack(open, echo):
-                    inbox.append(.ack(open: open, echo: echo))
-                    queued += 1
-                case let .broken(type):
-                    inbox.append(.broken(type: type))
-                    queued += 1
-                }
-            }
-            if inbox.count > 256 { // nobody is reading: keep the newest
-                inbox.removeFirst(inbox.count - 256)
-            }
-        }
-        for _ in 0..<queued { arrived.signal() }
-        status.forEach(onStatus)
-    }
+    func next(before deadline: DispatchTime) -> TunnelEvent? { uplink.next(before: deadline) }
+    func clear() { uplink.clear() }
+    var dataSymbols: Int { uplink.dataSymbols }
+    var inFrame: Bool { uplink.inFrame }
 
     // MARK: Finding the interface
 

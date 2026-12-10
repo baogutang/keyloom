@@ -20,7 +20,10 @@ struct LightsPage: View {
         }
         .task {
             if before == nil { before = light }
-            while !Task.isCancelled {
+            // Picks up changes made on the keyboard itself. Over the air each look costs the keyboard a
+            // session, so it looks once when the page opens; over the cable it keeps looking.
+            await model.refreshLighting()
+            while !Task.isCancelled, model.shownLink == .wired {
                 try? await Task.sleep(for: .seconds(3))
                 await model.refreshLighting()
             }
@@ -61,7 +64,7 @@ struct LightsPage: View {
                     .font(.system(size: 11))
                     .foregroundStyle(model.lightingSaved ? Theme.secondary : Theme.accentText)
             } else {
-                Text("插上线后才能调").font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                Text("\(model.editHint)调").font(.system(size: 11)).foregroundStyle(Theme.secondary)
             }
         } content: {
             VStack(alignment: .leading, spacing: 14) {

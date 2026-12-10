@@ -7,7 +7,6 @@ struct MainView: View {
     @Bindable var model: AppModel
     @AppStorage("keyboardLook") private var look: KeyboardLook = .real
     @AppStorage(MacroNames.storageKey) private var macroNamesData = Data()
-    @State private var macroDirty = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -15,7 +14,7 @@ struct MainView: View {
             ToolRow(model: model, look: $look)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-            TabRow(model: model, macroDirty: macroDirty)
+            TabRow(model: model)
             panel
         }
         .background { Backdrop().ignoresSafeArea() }
@@ -67,7 +66,7 @@ struct MainView: View {
                 switch model.page {
                 case .keys: KeysPage(model: model)
                 case .lights: LightsPage(model: model)
-                case .macros: MacrosPage(model: model, hasUnsavedChanges: $macroDirty)
+                case .macros: MacrosPage(model: model, hasUnsavedChanges: $model.macroDirty)
                 case .backups: BackupsPage(model: model)
                 }
             }
@@ -89,8 +88,8 @@ private struct TopPill: View {
         HStack(spacing: 8) {
             HStack(spacing: 7) {
                 HStack(spacing: 4) {
-                    LinkIcon(link: model.link).frame(width: 13, height: 11)
-                    Text(model.link.name)
+                    LinkIcon(link: model.shownLink).frame(width: 13, height: 11)
+                    Text(model.shownLink.name)
                 }
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(Theme.onSolid)
@@ -148,10 +147,10 @@ private struct InfoCard: View {
         let s = model.status
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                LinkIcon(link: model.link).frame(width: 32, height: 32).background(Theme.fill, in: .circle)
+                LinkIcon(link: model.shownLink).frame(width: 32, height: 32).background(Theme.fill, in: .circle)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Kick75").font(.system(size: 13, weight: .heavy))
-                    Text(model.link == .none ? "未连接" : "\(model.link.name)已连接").font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                    Text(model.link == .none ? "未连接" : "\(model.shownLink.name)已连接").font(.system(size: 11)).foregroundStyle(Theme.secondary)
                 }
             }
             .padding(.horizontal, 2)
@@ -180,10 +179,17 @@ private struct InfoCard: View {
                     if percent == 100, model.link == .bluetooth, model.reading?.power == .unknown {
                         Text("充电时会一直显示 100%。").note()
                     }
+                    if let resets = model.keyboardStatus?.watchdogResets, resets > 0 {
+                        Text("键盘这次开机后卡住过 \(resets) 次，都已自动重启恢复。").note()
+                            .help("键盘卡住时会在 4 秒内自己重启。偶尔一次不用管；经常出现的话，记下当时在做什么，方便查原因。")
+                    }
                 } else {
                     Text(batteryFallbackTitle).font(.system(size: 12, weight: .semibold))
                     Text(batteryFallbackHint).note()
-                    if model.link == .bluetooth, model.bluetoothAccess == .denied {
+                    if model.needsInputMonitoring {
+                        Button("打开输入监控设置") { NSWorkspace.shared.open(URL(string: InputMonitoring.settingsURL)!) }
+                            .buttonStyle(PlainActionStyle(prominent: true, small: true))
+                    } else if model.link == .bluetooth, model.bluetoothAccess == .denied {
                         Button("打开蓝牙权限设置") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth")!) }
                             .buttonStyle(PlainActionStyle(prominent: true, small: true))
                     }
@@ -195,6 +201,9 @@ private struct InfoCard: View {
                     Text(title).cardTitle()
                     Spacer()
                     if isFailure { Button("重试") { model.connect() }.buttonStyle(PlainActionStyle(prominent: true, small: true)) }
+                }
+                if model.access == .reading, let p = model.readProgress {
+                    ProgressView(value: p).controlSize(.small).tint(Theme.accentText)
                 }
                 Text(detail).note()
             }
@@ -229,7 +238,7 @@ private struct InfoCard: View {
         switch model.access {
         case .ready: "可以修改"
         case .reading: "正在读键盘"
-        case .failed: "没读到键盘"
+        case .failed: model.asleep ? "键盘在休眠" : "没读到键盘"
         case .offline: model.snapshot == nil ? "还没连上" : "现在只能看"
         }
     }
@@ -238,13 +247,13 @@ private struct InfoCard: View {
         switch model.access {
         case .ready:
             switch model.page {
-            case .keys: "改了立刻生效，⌘Z 可撤销。"
-            case .lights: "键盘实时变，停手 1 秒自动保存。"
+            case .keys: model.shownLink == .wired ? "改了立刻生效，⌘Z 可撤销。" : "无线下改完约 1 秒生效，⌘Z 可撤销。"
+            case .lights: model.shownLink == .wired ? "键盘灯马上跟着变，停手 1 秒自动保存。" : "无线下键盘灯约 1 秒后跟着变，停手 1 秒自动保存。"
             case .macros: "排好步骤后，点“写进键盘”生效。"
             case .backups: "恢复前会自动再备份一份。"
             }
-        case .reading: "请稍等，正在读取当前设置。"
-        case let .failed(why): why
+        case .reading: model.readProgress == nil ? "稍等一下，读完就能改。" : AppModel.firstWirelessReadHint
+        case let .failed(why): model.asleep ? AppModel.wakeHint : why
         case .offline: offlineDetail
         }
     }
@@ -252,7 +261,7 @@ private struct InfoCard: View {
     private var offlineDetail: String {
         let tail = model.snapshot == nil ? "" : "下方是上次读到的设置。"
         if model.link == .none {
-            return model.snapshot == nil ? "用线、2.4G 或蓝牙连上这台 Mac 就能改设置。" : "键盘没连上，连上后才能改。" + tail
+            return model.snapshot == nil ? "打开键盘，用线、2.4G 接收器或蓝牙连上 Mac 就能改。" : "键盘没连上，连上后才能改。" + tail
         }
         return "正在连接\(model.link.name)键盘。" + tail
     }
@@ -288,18 +297,11 @@ private struct ToolRow: View {
 
 private struct TabRow: View {
     @Bindable var model: AppModel
-    let macroDirty: Bool
 
     var body: some View {
         HStack(spacing: 10) {
             ForEach(AppModel.Page.allCases) { page in
-                FolderTabButton(title: page.rawValue, isOn: model.page == page) {
-                    if model.page == .macros, page != .macros, macroDirty {
-                        model.say("当前宏还没写进键盘，先点“写进键盘”或“放弃修改”。", error: true)
-                    } else {
-                        model.page = page
-                    }
-                }
+                FolderTabButton(title: page.rawValue, isOn: model.page == page) { model.show(page) }
             }
             Spacer()
         }
@@ -355,13 +357,19 @@ private struct EmptyState: View {
         VStack(spacing: 10) {
             switch model.access {
             case .reading:
-                ProgressView().controlSize(.regular)
-                Text("正在读键盘…").font(.system(size: 15, weight: .heavy))
-                Text("首次连接会自动备份键盘现在的设置。").note()
+                if let p = model.readProgress {
+                    ProgressView(value: p).controlSize(.regular).tint(Theme.accentText).frame(width: 260)
+                    Text("正在读键盘… \(Int(p * 100))%").font(.system(size: 15, weight: .heavy)).monospacedDigit()
+                    Text(AppModel.firstWirelessReadHint).note()
+                } else {
+                    ProgressView().controlSize(.regular)
+                    Text("正在读键盘…").font(.system(size: 15, weight: .heavy))
+                    Text("第一次连接会自动备份键盘现在的设置。").note()
+                }
             case let .failed(why):
-                Image(systemName: "exclamationmark.triangle").font(.system(size: 30, weight: .medium)).foregroundStyle(Theme.faint)
-                Text("没读到键盘").font(.system(size: 15, weight: .heavy))
-                Text(why).note()
+                Image(systemName: model.asleep ? "moon.zzz" : "exclamationmark.triangle").font(.system(size: 30, weight: .medium)).foregroundStyle(Theme.faint)
+                Text(model.asleep ? "键盘在休眠" : "没读到键盘").font(.system(size: 15, weight: .heavy))
+                Text(model.asleep ? AppModel.wakeHint : why).note()
                 HStack(spacing: 8) {
                     if model.needsInputMonitoring {
                         Button("打开输入监控设置") { NSWorkspace.shared.open(URL(string: InputMonitoring.settingsURL)!) }
@@ -373,8 +381,8 @@ private struct EmptyState: View {
                 .padding(.top, 2)
             case .offline, .ready:
                 Image(systemName: "keyboard").font(.system(size: 30, weight: .medium)).foregroundStyle(Theme.faint)
-                Text(model.link == .none ? "打开 Kick75，用线、2.4G 或蓝牙连到这台 Mac" : "正在连接\(model.link.name)键盘…").font(.system(size: 15, weight: .heavy))
-                Text("首次连接会自动备份键盘现在的设置。").note()
+                Text(model.link == .none ? "打开键盘，用线、2.4G 接收器或蓝牙连上 Mac" : "正在连接\(model.link.name)键盘…").font(.system(size: 15, weight: .heavy))
+                Text("第一次连接会自动备份键盘现在的设置。").note()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

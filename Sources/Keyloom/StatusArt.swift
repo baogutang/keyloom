@@ -14,9 +14,8 @@ enum StatusArt {
         let gap: CGFloat = 5
         let width = ceil(icon.size.width + gap + textSize.width + gap + lightSize) + 2
 
-        let image = NSImage(size: NSSize(width: width, height: height))
-        image.lockFocus()
-        appearance.performAsCurrentDrawingAppearance {
+        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { _ in
+          appearance.performAsCurrentDrawingAppearance {
             let ink = NSColor.labelColor.withAlphaComponent(textAlpha)
             var x: CGFloat = 1
             tinted(icon, ink).draw(at: NSPoint(x: x, y: (height - icon.size.height) / 2), from: .zero, operation: .sourceOver, fraction: 1)
@@ -25,8 +24,9 @@ enum StatusArt {
                 .draw(at: NSPoint(x: x, y: (height - textSize.height) / 2 + 0.5))
             x += textSize.width + gap
             drawLight(s.light, in: NSRect(x: x, y: (height - lightSize) / 2, width: lightSize, height: lightSize), opacity: lightOpacity)
+          }
+          return true
         }
-        image.unlockFocus()
         image.isTemplate = false
         image.accessibilityDescription = "\(s.link.name)，\(s.percent.map { "电量 \($0)%" } ?? "没有电量读数")，\(s.state)"
         return image
@@ -53,13 +53,12 @@ enum StatusArt {
     }
 
     private static func tinted(_ image: NSImage, _ color: NSColor) -> NSImage {
-        let out = NSImage(size: image.size)
-        out.lockFocus()
-        image.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
-        color.set()
-        NSRect(origin: .zero, size: image.size).fill(using: .sourceIn)
-        out.unlockFocus()
-        return out
+        NSImage(size: image.size, flipped: false) { rect in
+            image.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
+            color.set()
+            rect.fill(using: .sourceIn)
+            return true
+        }
     }
 
     static func linkImage(_ link: KeyboardLink, height: CGFloat) -> NSImage {

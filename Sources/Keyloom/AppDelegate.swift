@@ -23,6 +23,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
+    /// Saves lighting still being previewed and gives Caps Lock back to the keyboard before going.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Task {
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await self.model.finishUp() }
+                group.addTask { try? await Task.sleep(for: .seconds(3)) } // never hold up quitting for long
+                await group.next()
+                group.cancelAll()
+            }
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func showWindow() {
@@ -48,19 +62,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) { NSApp.setActivationPolicy(.accessory) }
 
+    // Undo goes to the text being typed, else to key changes, and those only on the keys page.
     @objc private func undoChange() {
-        if window?.firstResponder is NSTextView, let typing = window?.undoManager, typing.canUndo { typing.undo() } else { model.undo() }
+        if window?.firstResponder is NSTextView, let typing = window?.undoManager, typing.canUndo { typing.undo() }
+        else if model.page == .keys { model.undo() }
     }
 
     @objc private func redoChange() {
-        if window?.firstResponder is NSTextView, let typing = window?.undoManager, typing.canRedo { typing.redo() } else { model.redo() }
+        if window?.firstResponder is NSTextView, let typing = window?.undoManager, typing.canRedo { typing.redo() }
+        else if model.page == .keys { model.redo() }
     }
 
     @objc private func openWindow() { showWindow() }
 
     @objc private func showPage(_ sender: NSMenuItem) {
         showWindow()
-        model.page = AppModel.Page.allCases[sender.tag]
+        model.show(AppModel.Page.allCases[sender.tag])
     }
 
     private func makeMenu() -> NSMenu {

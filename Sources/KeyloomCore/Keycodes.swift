@@ -72,9 +72,18 @@ public enum Keycodes {
     public static func search(_ query: String) -> [Keycode] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return [] }
-        return all.filter { $0.label.lowercased().contains(q) || $0.title.lowercased().contains(q) }
+        let named = Set(aliases.filter { $0.key.hasPrefix(q) }.flatMap(\.value))
+        return all.filter { $0.label.lowercased().contains(q) || $0.title.lowercased().contains(q) || named.contains($0.code) }
             .sorted { rank($0, q) < rank($1, q) }
     }
+
+    /// English words people type for keys whose names don't contain them.
+    private static let aliases: [String: [UInt16]] = [
+        "space": [0x2C], "return": [0x28], "escape": [0x29], "bksp": [0x2A], "pageup": [0x4B], "pagedown": [0x4E],
+        "up": [0x52], "down": [0x51], "left": [0x50], "right": [0x4F], "arrow": [0x52, 0x51, 0x50, 0x4F], "方向": [0x52, 0x51, 0x50, 0x4F],
+        "cmd": [0xE3, 0xE7], "opt": [0xE2, 0xE6], "ctrl": [0xE0, 0xE4], "mute": [0xA8], "volume": [0xA9, 0xAA],
+        "play": [0xAE], "next": [0xAB], "prev": [0xAC], "brightness": [0xBD, 0xBE],
+    ]
 
     private static func rank(_ k: Keycode, _ q: String) -> Int {
         k.label.lowercased() == q ? 0 : k.label.lowercased().hasPrefix(q) ? 1 : 2

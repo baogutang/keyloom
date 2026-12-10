@@ -15,10 +15,20 @@ public final class SettingsChannel: @unchecked Sendable {
     private var known: KeyboardSnapshot?
     private var jobs = 0
     private let onStatus: @Sendable (KeyboardStatus) -> Void
+    private let onProgress: @Sendable (Double) -> Void
+    /// Set while a macro write may have left the buffer's last byte non-zero, which keeps every macro
+    /// from playing. Kept across launches: the write may have been cut off by quitting.
+    private var macroEndOpen: Bool {
+        get { UserDefaults.standard.bool(forKey: "macroWriteOpen") }
+        set { UserDefaults.standard.set(newValue, forKey: "macroWriteOpen") }
+    }
 
-    /// onStatus: status the keyboard pushes on its own over the air, on a private queue.
-    public init(onStatus: @escaping @Sendable (KeyboardStatus) -> Void = { _ in }) {
+    /// onStatus: status the keyboard sends over the air, pushed or with an answer, on a private queue.
+    /// onProgress: how far a full wireless read has got, 0...1.
+    public init(onStatus: @escaping @Sendable (KeyboardStatus) -> Void = { _ in },
+                onProgress: @escaping @Sendable (Double) -> Void = { _ in }) {
         self.onStatus = onStatus
+        self.onProgress = onProgress
     }
 
     /// Hands over a copy saved earlier, so a wireless connection need not read everything again.
@@ -41,7 +51,9 @@ public final class SettingsChannel: @unchecked Sendable {
                     continuation.resume(throwing: error)
                 }
                 // End the wireless session once the work stops, so the Caps Lock light is right again.
-                queue.asyncAfter(deadline: .now() + .milliseconds(300)) { [self] in
+                // Long enough that the next step of one task (saving the lighting after a preview, say)
+                // finds the session still open.
+                queue.asyncAfter(deadline: .now() + .milliseconds(1200)) { [self] in
                     if jobs == job, let t = channel as? TunnelChannel { try? t.endSession() }
                 }
             }
@@ -54,7 +66,7 @@ public final class SettingsChannel: @unchecked Sendable {
         if let channel {
             // Follow the keyboard when the cable goes in or out, or it moves between 2.4G and Bluetooth.
             let current = (channel as? TunnelChannel).map { $0.port.isAlive && wired == nil && $0.port.link == Presence.link() }
-                ?? (wired != nil)
+                ?? (wired != nil && (channel as? HIDChannel)?.isAlive == true)
             if current { return channel }
             drop()
         }
@@ -87,6 +99,15 @@ public final class SettingsChannel: @unchecked Sendable {
               Kick75.macroBytesRange.contains(info.macroBytes) else { throw DeviceError.unexpectedDevice }
         macroBytes = info.macroBytes
         return info
+    }
+
+    /// Over the air, keeps a port open for the status the keyboard pushes, opening a new one when the
+    /// last went away. Sends nothing to the keyboard.
+    public func listen() {
+        queue.async { [self] in
+            if Presence.settingsService().map({ IOObjectRelease($0) }) != nil { return } // the cable answers questions instead
+            _ = try? open()
+        }
     }
 
     public func disconnect() async {
@@ -125,24 +146,44 @@ public final class SettingsChannel: @unchecked Sendable {
         guard let t = c as? TunnelChannel else {
             let keymap = try Self.readAll(c, total: Kick75.keymapBytes) { .readKeymap(offset: $0, count: $1) }
             let macros = try Self.readAll(c, total: macroBytes) { .readMacros(offset: $0, count: $1) }
-            let s = KeyboardSnapshot(keymap: KeyboardSnapshot.keymap(fromBytes: keymap), macros: macros, lighting: try Self.readLighting(c))
+            var s = KeyboardSnapshot(keymap: KeyboardSnapshot.keymap(fromBytes: keymap), macros: macros, lighting: try Self.readLighting(c))
+            if macroEndOpen { try closeMacroEnd(c, &s.macros) }
             known = s
             return s
         }
         let info = try accept(t.info())
-        if var s = known, info.matches(s) {
+        onStatus(info.status)
+        if !macroEndOpen, var s = known, info.matches(s) {
             s.lighting = info.lighting
             known = s
             return s
         }
         // Only what is in use is sent: the rest of the macro space is empty.
+        let total = Kick75.keymapBytes + info.macroBytesUsed
+        t.progress = { [onProgress] got, _ in onProgress(Double(got) / Double(total)) }
         let keymap = try t.read(.keymap, offset: 0, count: Kick75.keymapBytes)
+        t.progress = { [onProgress] got, _ in onProgress(Double(Kick75.keymapBytes + got) / Double(total)) }
+        defer { t.progress = nil }
         var macros = info.macroBytesUsed > 0 ? try t.read(.macros, offset: 0, count: info.macroBytesUsed) : []
         macros += Array(repeating: 0, count: info.macroBytes - macros.count)
-        let s = KeyboardSnapshot(keymap: KeyboardSnapshot.keymap(fromBytes: keymap), macros: macros, lighting: info.lighting)
+        var s = KeyboardSnapshot(keymap: KeyboardSnapshot.keymap(fromBytes: keymap), macros: macros, lighting: info.lighting)
         guard info.matches(s) else { throw DeviceError.verifyFailed }
+        onProgress(1)
+        if macroEndOpen { try closeMacroEnd(c, &s.macros) }
         known = s
         return s
+    }
+
+    /// After a macro write that did not finish: the macros read are what the keyboard holds, so let it
+    /// play them again.
+    private func closeMacroEnd(_ c: VIATransport, _ macros: inout [UInt8]) throws {
+        let end = macroBytes - 1
+        if try c.send(.readMacros(offset: end, count: 1))[4] != 0 {
+            _ = try c.send(.writeMacros(offset: end, [0]))
+            guard try c.send(.readMacros(offset: end, count: 1))[4] == 0 else { throw DeviceError.verifyFailed }
+        }
+        macros[end] = 0
+        macroEndOpen = false
     }
 
     private static func readAll(_ c: VIATransport, total: Int, _ make: (Int, Int) -> VIARequest) throws -> [UInt8] {
@@ -186,29 +227,41 @@ public final class SettingsChannel: @unchecked Sendable {
     private func writeMacros(_ c: VIATransport, _ given: [UInt8]) throws -> [UInt8] {
         let tunnel = c as? TunnelChannel
         // Over the air the copy the checksums vouch for stands in for reading the whole space back.
-        let old = tunnel == nil ? try Self.readAll(c, total: macroBytes) { .readMacros(offset: $0, count: $1) } : try read(c).macros
+        let before = tunnel == nil ? nil : try read(c)
+        let old = try before?.macros ?? Self.readAll(c, total: macroBytes) { .readMacros(offset: $0, count: $1) }
         let bytes = try MacroCodec.fit(given, capacity: macroBytes)
         guard old != bytes else { return bytes }
         // A non-zero last byte makes the firmware ignore the buffer until the write is complete.
+        macroEndOpen = true
+        let kept = known
+        known = nil // whatever happens next, the copy no longer stands for the keyboard
         _ = try c.send(.writeMacros(offset: macroBytes - 1, [0xFF]))
+        var endWritten = false
         for start in stride(from: 0, to: macroBytes, by: VIARequest.payloadLimit) {
             let end = min(start + VIARequest.payloadLimit, macroBytes)
             let chunk = Array(bytes[start..<end])
-            if end == macroBytes || chunk != Array(old[start..<end]) {
+            if chunk != Array(old[start..<end]) {
                 _ = try c.send(.writeMacros(offset: start, chunk))
+                endWritten = end == macroBytes
             }
         }
-        if let tunnel, var expected = known {
+        if !endWritten { _ = try c.send(.writeMacros(offset: macroBytes - 1, [bytes[macroBytes - 1]])) }
+        if let tunnel, var expected = before {
             expected.macros = bytes
-            guard try tunnel.info().matches(expected) else {
-                known = nil
+            // The checksum covers the macros in use; the last byte, which lets them play, is read on its own.
+            guard try tunnel.info().matches(expected),
+                  try c.send(.readMacros(offset: macroBytes - 1, count: 1))[4] == bytes[macroBytes - 1] else {
                 throw DeviceError.verifyFailed
             }
         } else {
             let back = try Self.readAll(c, total: macroBytes) { .readMacros(offset: $0, count: $1) }
             guard back == bytes else { throw DeviceError.verifyFailed }
         }
-        known?.macros = bytes
+        macroEndOpen = false
+        if var s = before ?? kept {
+            s.macros = bytes
+            known = s
+        }
         return bytes
     }
 

@@ -22,6 +22,8 @@ final class AppModel {
     }
 
     var page: Page = .keys
+    /// The macro being edited differs from the keyboard's: leaving the page would lose it.
+    var macroDirty = false
     var layer = 0
     var selected: KeyPosition?
     var macroSlot = 0
@@ -45,12 +47,20 @@ final class AppModel {
     private(set) var statusAt: Date?
     /// The firmware refused the status request: it is not the Keyloom firmware.
     private(set) var statusRefused = false
+    /// How far a full wireless read has got, 0...1, while one is running.
+    private(set) var readProgress: Double?
+    private(set) var macrosSaving = false
 
     @ObservationIgnored let undoManager = UndoManager()
     @ObservationIgnored private lazy var channel = SettingsChannel(onStatus: { [weak self] status in
         Task { @MainActor in self?.gotStatus(status) }
+    }, onProgress: { [weak self] p in
+        Task { @MainActor in if self?.access == .reading { self?.readProgress = p } }
     })
     @ObservationIgnored private var checking = false
+    @ObservationIgnored private var statusTriedAt: Date?
+    /// Lighting shown on the keyboard but not yet saved when the connection went.
+    @ObservationIgnored private var lightingUnsaved: Lighting?
     @ObservationIgnored private var monitor: PresenceMonitor?
     @ObservationIgnored private var linkCheck: Task<Void, Never>?
     @ObservationIgnored private var tail: Task<Void, Never>?
@@ -64,7 +74,35 @@ final class AppModel {
     @ObservationIgnored private var clock: Timer?
 
     var canEdit: Bool { access == .ready }
-    var status: StatusDisplay { .make(link: shownLink, reading: reading, level: level, now: now) }
+    /// Goes to a page, unless that would lose an unsaved macro.
+    func show(_ new: Page) {
+        if page == .macros, new != .macros, macroDirty {
+            let name = MacroNames.displayName(for: macroSlot, in: UserDefaults.standard.data(forKey: MacroNames.storageKey) ?? Data())
+            return say(unsavedMacro(name), error: true)
+        }
+        page = new
+    }
+    /// Said when leaving a macro that is not in the keyboard yet.
+    func unsavedMacro(_ name: String) -> String {
+        "“\(name)”还没写进键盘，" + (canEdit ? "先点“写进键盘”或“放弃修改”。" : "\(editHint)写进键盘；不要了就点“放弃修改”。")
+    }
+    /// The connection failed only because the keyboard is asleep.
+    private(set) var asleep = false
+    /// Why editing is off right now, as the start of a short line: "…才能改".
+    var editHint: String {
+        switch access {
+        case .reading: "正在读键盘，读完就能"
+        case .failed where asleep: "键盘醒来后才能"
+        case .failed where needsInputMonitoring: "打开“输入监控”权限后才能"
+        default: "连上键盘后才能"
+        }
+    }
+    /// What to do when the keyboard is asleep; the same words wherever it is said.
+    static let wakeHint = "按一下键盘任意键，醒来后会自动读取。"
+    /// Shown while the first full wireless read runs.
+    static let firstWirelessReadHint = "无线下第一次读要 40 秒左右，以后再连只要 1 秒。"
+    var status: StatusDisplay { .make(link: shownLink, reading: reading, level: level, now: now, charging: statusIsFresh && keyboardStatus?.power == .charging) }
+    private var statusIsFresh: Bool { statusAt.map { now.timeIntervalSince($0) < StatusDisplay.staleAfter } ?? false }
     /// How the keyboard really talks to the Mac: with the cable in for charging it may still type over the air.
     var shownLink: KeyboardLink {
         guard link != .none, let s = keyboardStatus, s.linked, let at = statusAt,
@@ -76,10 +114,11 @@ final class AppModel {
     var needsInputMonitoring: Bool { (link == .receiver || link == .bluetooth) && InputMonitoring.state != .granted }
     /// Why there is no battery number, when there is none.
     var batteryMissingReason: String {
-        if link == .none { return "没找到键盘，请检查开关或连线。" }
+        if link == .none { return DeviceError.notConnected.localizedDescription }
         if needsInputMonitoring { return "打开“输入监控”权限后才能读电量。" }
         if statusRefused { return "键盘用的不是 Keyloom 固件，读不到电量。" }
         if link == .bluetooth, let bluetoothProblem { return bluetoothProblem }
+        if statusIsFresh, keyboardStatus?.power == .charging { return StatusDisplay.chargingHint }
         return "正在读电量，按一下键盘可更快更新。"
     }
     /// Why there is no battery number over Bluetooth, when the reason is on the Mac.
@@ -110,6 +149,13 @@ final class AppModel {
             }
         }
         clock?.tolerance = 5
+        // After the Mac sleeps the reading may be old: ask again (a sleeping keyboard is not woken).
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.tick()
+                self?.checkStatus(force: true)
+            }
+        }
         refreshLink()
     }
 
@@ -128,6 +174,9 @@ final class AppModel {
         linkCheck?.cancel()
         linkCheck = Task {
             try? await Task.sleep(for: .milliseconds(400))
+            // A 2.4G receiver can drop out for a moment: give the keyboard a while to come back before
+            // forgetting its battery and undo history.
+            if link != .none, Presence.link() == .none { try? await Task.sleep(for: .milliseconds(1600)) }
             if !Task.isCancelled { refreshLink() }
         }
     }
@@ -148,19 +197,27 @@ final class AppModel {
         }
         if new != .none {
             // Nothing asked for it yet, so a sleeping keyboard is left asleep.
-            if access == .offline || (changed && access != .reading) { connect(wakes: false) }
-            checkStatus(force: changed)
+            let connecting = access == .offline || (changed && access != .reading)
+            if connecting { connect(wakes: false) }
+            if new != .wired { channel.listen() } // keep hearing what the keyboard pushes, after a dropout too
+            // Over the air a connection's first answer carries the status as well.
+            if !(connecting && new != .wired && access == .reading) { checkStatus(force: changed) }
         } else if access != .offline {
             access = .offline
             undoManager.removeAllActions()
             updateUndo()
             Task { await channel.disconnect() }
         }
-        if (new == .bluetooth) != bluetoothRunning {
-            bluetoothRunning = new == .bluetooth
-            if bluetoothRunning { bluetooth.start() } else { bluetooth.stop() }
-        }
         tick()
+    }
+
+    /// macOS's Bluetooth battery level stands in only when the Keyloom firmware's status can't be had:
+    /// otherwise asking for Bluetooth access would be a needless prompt.
+    private func updateBluetooth() {
+        let wanted = link == .bluetooth && (needsInputMonitoring || statusRefused)
+        guard wanted != bluetoothRunning else { return }
+        bluetoothRunning = wanted
+        if wanted { bluetooth.start() } else { bluetooth.stop() }
     }
 
     func connect(wakes: Bool = true) {
@@ -171,6 +228,7 @@ final class AppModel {
             return
         }
         access = .reading
+        asleep = false
         backedUp = false
         enqueue { [self] in
             do {
@@ -179,10 +237,19 @@ final class AppModel {
                 snapshot = s
                 lightSent = s.lighting
                 access = .ready
+                readProgress = nil
+                if let unsaved = lightingUnsaved { // a preview the connection lost before it was saved
+                    lightingUnsaved = nil
+                    snapshot?.lighting = unsaved
+                    lightingSaved = false
+                    startLightTask()
+                }
                 if backups.isEmpty { _ = try? BackupStore.save(s, label: "first") }
                 reloadBackups()
                 rememberLastRead()
             } catch {
+                readProgress = nil
+                asleep = (error as? DeviceError) == .asleep
                 access = link != .none ? .failed(error.localizedDescription) : .offline
             }
         }
@@ -190,37 +257,61 @@ final class AppModel {
 
     private func tick() {
         now = Date()
-        StatusFile.write(status, reading: reading, problem: link == .bluetooth ? bluetoothProblem : nil)
+        updateBluetooth()
+        StatusFile.write(status, reading: reading, problem: reading == nil && link != .none ? batteryMissingReason : nil)
     }
 
     /// Asks the keyboard for its status now and then; over the air it also pushes changes while in use.
     private func checkStatus(force: Bool = false) {
         guard link != .none, !checking, !needsInputMonitoring, !(statusRefused && !force) else { return }
+        // Over the air a failed try (the keyboard asleep, say) waits as long as a success: the keyboard
+        // pushes its status itself once it wakes.
+        let every: TimeInterval = link == .wired ? 25 : 300
         let age = statusAt.map { Date().timeIntervalSince($0) } ?? .infinity
-        guard force || age >= (link == .wired ? 25 : 300) else { return }
+        let tried = statusTriedAt.map { Date().timeIntervalSince($0) } ?? .infinity
+        guard force || (age >= every && tried >= every) else { return }
         checking = true
+        statusTriedAt = Date()
         Task { [self] in
             defer { checking = false }
             do { gotStatus(try await channel.status()) }
-            catch let e as DeviceError where e == .refused { statusRefused = true }
+            catch let e as DeviceError where e == .refused {
+                statusRefused = true
+                updateBluetooth()
+            }
             catch {}
         }
     }
 
     private func gotStatus(_ s: KeyboardStatus) {
+        // The keyboard sends every status twice against loss; a repeat must not count as a second sample.
+        let repeated = s == keyboardStatus && (statusAt.map { Date().timeIntervalSince($0) < 3 } ?? false)
         keyboardStatus = s
         statusAt = Date()
         statusRefused = false
-        // While charging the module's number is not the battery's: show the last one from before, which
-        // the keyboard cannot report over the cable anyway.
-        let lastOnBattery = UserDefaults.standard.object(forKey: "lastBatteryPercent") as? Int
-        if let percent = s.power == .charging ? lastOnBattery ?? s.percent : s.percent {
-            if s.power != reading?.power { smoother.reset() } // plugging in or out moves the reading at once
+        if repeated, let r = reading {
+            reading = BatteryReading(percent: r.percent, power: r.power, date: Date())
+            return tick()
+        }
+        // While charging the module's number is not the battery's: show the last one from before (from the
+        // last day; older says little), which the keyboard cannot report over the cable anyway.
+        let defaults = UserDefaults.standard
+        let lastAt = defaults.object(forKey: "lastBatteryAt") as? Date
+        let lastOnBattery = lastAt.map { Date().timeIntervalSince($0) < 86400 } == true ? defaults.object(forKey: "lastBatteryPercent") as? Int : nil
+        if s.power != reading?.power { // plugging in or out moves the reading at once
+            smoother.reset()
+            level = nil
+        }
+        if let percent = s.power == .charging ? lastOnBattery : s.percent {
             let shown = smoother.add(percent)
-            if s.power == .battery { UserDefaults.standard.set(shown, forKey: "lastBatteryPercent") }
-            if s.power == .full { UserDefaults.standard.set(100, forKey: "lastBatteryPercent") }
+            if s.power == .battery || s.power == .full {
+                defaults.set(s.power == .full ? 100 : shown, forKey: "lastBatteryPercent")
+                defaults.set(Date(), forKey: "lastBatteryAt")
+            }
             level = .next(after: level, percent: shown)
             reading = BatteryReading(percent: shown, power: s.power, date: Date())
+        } else if s.power == .charging {
+            reading = nil // charging with no number to show: the status line says so
         }
         // The keyboard is awake now: finish a connection that found it asleep.
         if case .failed = access, !needsInputMonitoring { connect(wakes: false) }
@@ -258,7 +349,7 @@ final class AppModel {
                 undoManager.removeAllActions()
                 updateUndo()
                 say(error.localizedDescription, error: true)
-                await reread()
+                enqueue { [self] in await reread() } // after the changes already queued, so it shows where they left the keyboard
             }
         }
     }
@@ -288,15 +379,19 @@ final class AppModel {
         guard let old = snapshot?.macros else { return }
         do { bytes = try MacroCodec.encode(new, capacity: old.count) } catch { return say(error.localizedDescription, error: true) }
         guard old != bytes, backUpOnce() else { return }
-        snapshot?.macros = bytes
+        // The copy changes only once the keyboard has the macros: if the write fails, what is being
+        // edited stays for another try.
+        macrosSaving = true
         enqueue { [self] in
+            defer { macrosSaving = false }
             do {
                 try await channel.setMacros(bytes)
+                snapshot?.macros = bytes
                 say("宏已写进键盘")
                 rememberLastRead()
             } catch {
                 say(error.localizedDescription, error: true)
-                await reread()
+                enqueue { [self] in await reread() } // what the keyboard holds now; the page keeps what is being edited
             }
         }
     }
@@ -315,12 +410,20 @@ final class AppModel {
         guard snapshot?.lighting != new, backUpOnce() else { return }
         snapshot?.lighting = new
         lightingSaved = false
+        startLightTask()
+    }
+
+    private func startLightTask() {
         guard lightTask == nil else { return }
         lightTask = Task { [self] in
             defer { lightTask = nil }
             do {
                 var idleSince = ContinuousClock.now
-                while let want = snapshot?.lighting, canEdit {
+                while let want = snapshot?.lighting {
+                    guard canEdit else { // the connection went: save once it is back
+                        lightingUnsaved = want
+                        return
+                    }
                     if want != lightSent {
                         try await channel.previewLighting(want, from: lightSent ?? want)
                         lightSent = want
@@ -339,6 +442,12 @@ final class AppModel {
                 await reread()
             }
         }
+    }
+
+    /// Before quitting: saves lighting still being previewed and lets the keyboard show Caps Lock again.
+    func finishUp() async {
+        if !lightingSaved, canEdit { try? await channel.saveLighting() }
+        await channel.disconnect()
     }
 
     /// Picks up changes made with the keyboard's own shortcuts.
@@ -425,9 +534,9 @@ final class AppModel {
 
     var offlineReason: String {
         switch access {
-        case .reading: "正在读键盘，稍等一下。"
-        case let .failed(why): why
-        default: link == .none ? "键盘没连上。打开键盘开关，或插上线。" : "正在连接键盘，稍等一下。"
+        case .reading: "正在读键盘，读完就能改。"
+        case let .failed(why): asleep ? "键盘在休眠。" + Self.wakeHint : why
+        default: link == .none ? DeviceError.notConnected.localizedDescription : "正在连接键盘，稍等一下。"
         }
     }
 

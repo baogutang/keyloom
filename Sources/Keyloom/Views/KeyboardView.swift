@@ -25,6 +25,7 @@ struct KeyboardView: View {
     /// A fixed moment instead of a running clock, for pictures and Reduce Motion.
     var frozenAt: Double?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var frames = GlowFrames()
 
     static let width = 17.5, height = 7.64
     /// Where the Esc key's corner is.
@@ -67,7 +68,7 @@ struct KeyboardView: View {
 
     /// Behind the caps: light spilling between them. In front: the coloured cap edges NuPhyIO draws.
     private func canvas(_ lighting: Lighting, _ ms: Double, _ front: Bool) -> some View {
-        let colors = EffectPreview.keyboard.colors(lighting, at: ms)
+        let colors = frames.colors(lighting, at: ms)
         return Canvas { context, _ in
             if !front { context.addFilter(.blur(radius: unit * 0.1)) }
             for (key, color) in zip(PhysicalLayout.keys, colors) where color.v > 0.01 && !key.isKnob {
@@ -349,5 +350,18 @@ private struct CapView: View {
                 .overlay(Circle().strokeBorder(.white, lineWidth: 1))
                 .padding(unit * 0.08)
         }
+    }
+}
+
+/// The glow behind the caps and the one in front ask for the same frame: work it out once.
+final class GlowFrames {
+    private var last: (lighting: Lighting, frame: Int, colors: [EffectPreview.HSV])?
+
+    func colors(_ lighting: Lighting, at ms: Double) -> [EffectPreview.HSV] {
+        let frame = Int(ms / (1000 / 30))
+        if let last, last.lighting == lighting, last.frame == frame { return last.colors }
+        let colors = EffectPreview.keyboard.colors(lighting, at: ms)
+        last = (lighting, frame, colors)
+        return colors
     }
 }

@@ -84,21 +84,25 @@ public struct StatusDisplay: Equatable, Sendable {
     public var updated: String
 
     public static let staleAfter: TimeInterval = 600
+    /// Charging leaves no battery number to show; the app says the same.
+    public static let chargingHint = "充电时读不到电量，拔线后会显示。"
 
-    public static func make(link: KeyboardLink, reading: BatteryReading?, level: BatteryLevel?, now: Date) -> StatusDisplay {
+    /// charging: the keyboard says it is charging but has no number to go with it.
+    public static func make(link: KeyboardLink, reading: BatteryReading?, level: BatteryLevel?, now: Date, charging: Bool = false) -> StatusDisplay {
         guard link != .none else {
             return StatusDisplay(link: link, percent: nil, number: "—", isDimmed: true,
                                  light: StatusLight(color: .gray, shape: .ring, motion: .steady),
-                                 state: "未连接", hint: "没找到键盘。看看开关、连接方式和接收器。", updated: "—")
+                                 state: "未连接", hint: "打开键盘，用线、2.4G 接收器或蓝牙连上 Mac。", updated: "—")
         }
         guard let reading else {
-            let hint = switch link {
-            case .bluetooth: "正在等键盘报电量。"
-            default: "原厂固件在\(link.name)下不报电量。"
+            if charging {
+                return StatusDisplay(link: link, percent: nil, number: "—", isDimmed: false,
+                                     light: StatusLight(color: .green, shape: .bolt, motion: .breathe(period: 2.4)),
+                                     state: "充电中", hint: chargingHint, updated: "—")
             }
             return StatusDisplay(link: link, percent: nil, number: "—", isDimmed: false,
                                  light: StatusLight(color: .gray, shape: .dot, motion: .steady),
-                                 state: "已连接", hint: hint, updated: "—")
+                                 state: "已连接", hint: "正在读电量，按一下键盘可更快更新。", updated: "—")
         }
         let age = max(0, now.timeIntervalSince(reading.date))
         if age > staleAfter {

@@ -36,7 +36,11 @@ struct MacrosPage: View {
         }
         .onAppear(perform: load)
         .onChange(of: model.macroSlot) { load() }
-        .onChange(of: model.snapshot?.macros) { if !recorder.isRecording { load() } }
+        .onChange(of: model.snapshot?.macros) {
+            // Keep what is being edited (after a failed write, say); otherwise show what the keyboard has.
+            if recorder.isRecording { return }
+            if hasUnsavedChanges { hasUnsavedChanges = isDirty } else { load() }
+        }
         .onChange(of: steps) { hasUnsavedChanges = isDirty }
         .onDisappear {
             recorder.stop()
@@ -63,7 +67,7 @@ struct MacrosPage: View {
                                 .background(slot == i ? Theme.onSolid : Theme.solid, in: .rect(cornerRadius: 6))
                         } action: {
                             if isDirty, i != slot {
-                                model.say("“\(name(slot))”还没写进键盘，先点“写进键盘”或“放弃修改”。", error: true)
+                                model.say(model.unsavedMacro(name(slot)), error: true)
                             } else {
                                 model.macroSlot = i
                             }
@@ -139,7 +143,7 @@ struct MacrosPage: View {
     private var editor: some View {
         Card(title: "宏键录制") {
             if !model.canEdit {
-                Text("插上线后才能编辑").font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                Text("\(model.editHint)编辑").font(.system(size: 11)).foregroundStyle(Theme.secondary)
             }
             Menu {
                 Button("打一段文字") { add(.text("")) }
@@ -163,7 +167,7 @@ struct MacrosPage: View {
                     VStack(spacing: 8) {
                         Image(systemName: recorder.isRecording ? "record.circle" : "keyboard.badge.ellipsis").font(.system(size: 28, weight: .medium)).foregroundStyle(recorder.isRecording ? Theme.danger : Theme.faint)
                         Text(recorder.isRecording ? "正在录制，请按键盘" : (model.canEdit ? "这个宏还是空的" : "这个宏是空的")).font(.system(size: 14, weight: .heavy))
-                        Text(recorder.isRecording ? "录好后点右上角“停止录制”。" : (model.canEdit ? "点“开始录制”直接按一遍，或点“加一步”手动排。" : "插上线后可以录制或添加步骤。")).note()
+                        Text(recorder.isRecording ? "录好后点右上角“停止录制”。" : (model.canEdit ? "点“开始录制”直接按一遍，或点“加一步”手动排。" : "\(model.editHint)录制或加步骤。")).note()
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -205,10 +209,10 @@ struct MacrosPage: View {
                     Button("清空") { steps.removeAll() }
                         .buttonStyle(PlainActionStyle())
                         .disabled(recorder.isRecording)
-                        .help("清空当前步骤，未写入前点“放弃修改”可还原")
+                        .help("清空当前步骤，写进键盘前点“放弃修改”可还原")
                 }
                 Button("放弃修改") { load() }.buttonStyle(PlainActionStyle()).disabled(!isDirty || recorder.isRecording)
-                Button("写进键盘") { save() }.buttonStyle(PlainActionStyle(prominent: true)).disabled(!isDirty || !model.canEdit || recorder.isRecording || overLimit)
+                Button(model.macrosSaving ? "正在写进…" : "写进键盘") { save() }.buttonStyle(PlainActionStyle(prominent: true)).disabled(!isDirty || !model.canEdit || recorder.isRecording || overLimit || model.macrosSaving)
                     .keyboardShortcut("s")
             }
         }
@@ -217,11 +221,13 @@ struct MacrosPage: View {
 
     @ViewBuilder private var footerStatus: some View {
         if recorder.isRecording {
-            Text("录制中，停录后才能写入").font(.system(size: 12)).foregroundStyle(Theme.danger)
+            Text("录制中，停止录制后才能写进键盘").font(.system(size: 12)).foregroundStyle(Theme.danger)
         } else if overLimit {
             Text("步骤太长放不下，请删几步").font(.system(size: 12)).foregroundStyle(Theme.danger)
+        } else if model.macrosSaving {
+            Text("正在写进键盘，稍等一下").font(.system(size: 12)).foregroundStyle(Theme.secondary)
         } else if isDirty {
-            Text(model.canEdit ? "有改动，还没写进键盘" : "有改动，插上线后才能写进键盘").font(.system(size: 12)).foregroundStyle(Theme.accentText)
+            Text(model.canEdit ? "有改动，还没写进键盘" : "有改动，\(model.editHint)写进键盘").font(.system(size: 12)).foregroundStyle(Theme.accentText)
         }
     }
 
@@ -261,8 +267,10 @@ struct MacrosPage: View {
     }
 
     private func save() {
+        steps.removeAll { if case let .text(s) = $0.step { s.isEmpty } else { false } } // empty text does nothing
+        guard isDirty else { return }
         var all = model.macros
-        all[slot] = edited.filter { if case let .text(s) = $0 { !s.isEmpty } else { true } }
+        all[slot] = edited
         model.saveMacros(all)
     }
 
@@ -357,9 +365,11 @@ final class KeyRecorder {
     @ObservationIgnored private var monitor: Any?
     @ObservationIgnored private var last: TimeInterval = 0
     @ObservationIgnored private var held: Set<UInt8> = []
+    @ObservationIgnored private var add: ((MacroStep) -> Void)?
 
     func start(delays: Bool, add: @escaping (MacroStep) -> Void) {
         stop()
+        self.add = add
         isRecording = true
         last = 0
         NSApp.keyWindow?.makeFirstResponder(nil)
@@ -379,7 +389,10 @@ final class KeyRecorder {
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        // Keys still held when recording stops are let go, or playing the macro would leave them down.
+        for key in held.sorted(by: >) { add?(.up(key)) }
         held = []
+        add = nil
         isRecording = false
     }
 }

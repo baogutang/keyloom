@@ -96,6 +96,8 @@ struct KeyTile: View {
 struct BasicBoard: View {
     let current: UInt16
     var windows = false
+    /// Building a combination: only plain keys can go in one.
+    var combining = false
     let pick: (UInt16) -> Void
 
     private struct Cell: Identifiable {
@@ -131,7 +133,10 @@ struct BasicBoard: View {
             let u = geo.size.width / Self.size.w, v = min(50, geo.size.height / Self.size.h)
             ZStack(alignment: .topLeading) {
                 ForEach(Self.cells) { c in
+                    let allowed = !combining || (0x04...0xA4).contains(c.code)
                     KeyTile(code: c.code, isOn: c.code == current, windows: windows) { pick(c.code) }
+                        .disabled(!allowed)
+                        .opacity(allowed ? 1 : 0.35)
                         .frame(width: c.w * u - 2, height: c.h * v - 2)
                         .offset(x: c.x * u + 1, y: c.y * v + 1)
                 }
